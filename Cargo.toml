@@ -1,0 +1,16 @@
+[package]
+name = "kist"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Minimalist, bare-repo dotfile manager in Rust"
+license = "MIT"
+readme = "README.md"
+keywords = ["dotfiles", "git", "cli", "xdg"]
+categories = ["command-line-utilities"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "z"

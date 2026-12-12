@@ -1,0 +1,50 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Install musl toolchain
+        run: sudo apt-get update && sudo apt-get install -y musl-tools file
+
+      - name: Build
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Package
+        run: |
+          name="kist-x86_64-unknown-linux-musl"
+          mkdir -p "dist/${name}"
+          install -Dm755 "target/x86_64-unknown-linux-musl/release/kist" "dist/${name}/kist"
+          cp completions/kist.bash completions/kist.fish completions/kist.zsh \
+             LICENSE README.md CHANGELOG.md "dist/${name}/"
+          tar -czf "dist/${name}.tar.gz" -C dist "${name}"
+          (cd dist && sha256sum "${name}.tar.gz" > SHA256SUMS)
+
+      - name: Verify the binary is static
+        run: |
+          file "target/x86_64-unknown-linux-musl/release/kist"
+          if ldd "target/x86_64-unknown-linux-musl/release/kist" 2>&1 | grep -q "not a dynamic"; then
+            echo "static binary"
+          else
+            echo "binary is dynamically linked" >&2
+            exit 1
+          fi
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/SHA256SUMS

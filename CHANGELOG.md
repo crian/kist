@@ -1,0 +1,45 @@
+# Changelog
+
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-12
+
+First public release.
+
+### Added
+
+- Bare-repo dotfile manager against `$HOME`; unknown subcommands are passed
+  through to `git` with `--git-dir` and `--work-tree`.
+- XDG-compliant layout: repository and archive in `~/.local/share/kist/`,
+  configuration in `~/.config/kist/`.
+- `##` alternates with scoring by `hostname`, `user`, `class`, `distro`
+  (including `/etc/os-release` `ID_LIKE`), `os`, `default`.
+- Template rendering for `{{ kist.os }}`, `distro`, `hostname`, `user`, `class`.
+- `encrypt`/`decrypt` with `age` (default) or `gpg`, streamed through `tar`:
+  exclusive `0600` temporary archive, atomic replacement, staged decryption
+  with backups, and archive verification before extraction.
+- `perms` for `0700`/`0600` on `.ssh`, `.gnupg`, the archive, and configured
+  secrets.
+- `hide`/`meta` using `sparse-checkout --no-cone`; repo-root files are mirrored
+  to `~/.config/kist/meta/`, local edits are preserved, upstream updates applied
+  when untouched.
+- `bootstrap` script, opt-in `pre_<cmd>`/`post_<cmd>` hooks with
+  `KIST_EXIT_CODE`, `doctor`, `introspect`, `list`, `enter`.
+- Shell completions for bash, fish, and zsh.
+- End-to-end test suite (12 integration tests) and unit tests (8).
+
+### Security
+
+- Hooks are disabled by default and never run during `clone`.
+- All write paths validate relative paths and refuse to traverse symlinks;
+  `perms` skips symlinks instead of following them.
+- `tar` is invoked with `--` and `./`-prefixed names to prevent option
+  injection from filenames.
+- The alternates state lives in `repo.git/` and is excluded from `git add -A`
+  together with the backup directory.
+- Non-UTF-8 command-line arguments fail with exit code 2 instead of panicking.
+
+### Notes
+
+- Requires Rust 1.88 (`edition = "2024"`, let-chains).
+- `git` and `tar` are required; `age` or `gnupg` is required for encryption.

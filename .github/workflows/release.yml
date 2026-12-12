@@ -44,8 +44,22 @@ jobs:
             exit 1
           fi
 
+      - name: Extract release notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { capture = 1; next }
+            capture && /^## \[/ { exit }
+            capture { print }
+          ' CHANGELOG.md | sed '/./,$!d' > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "no CHANGELOG section for ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+
       - uses: softprops/action-gh-release@v3
         with:
+          body_path: release-notes.md
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS

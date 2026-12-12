@@ -294,6 +294,57 @@ fn non_utf8_arguments_fail_cleanly_instead_of_panicking() {
 }
 
 #[test]
+fn hide_leaves_unrelated_files_untouched() {
+    use std::os::unix::fs::MetadataExt;
+    use std::time::{Duration, SystemTime};
+
+    let h = Home::new("hide-no-rewrite");
+    let files = [".config/app/a.toml", ".config/app/b.toml", ".bashrc"];
+    // An mtime far in the past: a rewrite would replace it with "now".
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    for f in files {
+        h.write(f, "content\n");
+        fs::File::options()
+            .write(true)
+            .open(h.path(f))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    h.write("README.md", "readme\n");
+    h.write("LICENSE", "license\n");
+    h.write(".config/kist/hide", "README.md\nLICENSE\n");
+    h.track(&[
+        ".config/app/a.toml",
+        ".config/app/b.toml",
+        ".bashrc",
+        "README.md",
+        "LICENSE",
+    ]);
+    let stat = |f: &str| {
+        let m = fs::metadata(h.path(f)).unwrap();
+        (m.ino(), m.mtime(), m.mtime_nsec())
+    };
+    let before: Vec<_> = files.iter().map(|f| stat(f)).collect();
+
+    h.ok(&["hide"]);
+
+    let after: Vec<_> = files.iter().map(|f| stat(f)).collect();
+    assert_eq!(
+        before, after,
+        "hide must not rewrite files it does not hide"
+    );
+    assert!(!h.path("README.md").exists());
+    assert!(!h.path("LICENSE").exists());
+    assert_eq!(h.ok(&["config", "core.sparseCheckout"]).trim(), "true");
+
+    // Running it again is a no-op as well.
+    h.ok(&["hide"]);
+    let again: Vec<_> = files.iter().map(|f| stat(f)).collect();
+    assert_eq!(before, again);
+}
+
+#[test]
 fn clone_sets_up_remote_tracking() {
     let remote = std::env::temp_dir().join(format!("kist-test-{}-remote.git", std::process::id()));
     let _ = fs::remove_dir_all(&remote);

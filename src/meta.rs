@@ -32,16 +32,8 @@ pub fn apply_hide(paths: &Paths) -> u8 {
     }
 
     if patterns.len() > 1 {
-        let init = run_git_quiet(
-            paths,
-            &["sparse-checkout", "init", "--no-cone"],
-            "git sparse-checkout init",
-        );
-        if init != 0 {
-            return init;
-        }
-
-        let mut args: Vec<&str> = vec!["sparse-checkout", "set", "--"];
+        // No `init`: it writes `/*` + `!/*/` first and removes every tracked subdirectory.
+        let mut args: Vec<&str> = vec!["sparse-checkout", "set", "--no-cone", "--"];
         args.extend(patterns.iter().map(String::as_str));
         run_git_quiet(paths, &args, "git sparse-checkout set")
     } else if git_config_bool(paths, "core.sparseCheckout", false) {

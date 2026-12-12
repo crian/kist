@@ -27,7 +27,7 @@ tar -xzf kist-x86_64-unknown-linux-musl.tar.gz
 install -Dm755 kist-x86_64-unknown-linux-musl/kist ~/.local/bin/kist
 ```
 
-The binary is statically linked against musl, so it runs on any Linux distribution. `git` and `tar` are still required at runtime; `age` or `gnupg` is required for encryption.
+The binary is statically linked against musl, so it runs on any Linux distribution. `git` (2.35 or newer for `hide`) and `tar` are still required at runtime; `age` or `gnupg` is required for encryption.
 
 ### From source
 

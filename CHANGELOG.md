@@ -2,6 +2,13 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `hide` no longer deletes and re-creates every tracked file below `$HOME`
+  on first use; `sparse-checkout set --no-cone` replaces the `init` step.
+
 ## [0.1.0] - 2026-12-12
 
 First public release.

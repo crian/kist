@@ -522,6 +522,24 @@ fn alt_skips_internal_targets() {
 }
 
 #[test]
+fn pull_guard_runs_between_fetch_and_merge() {
+    let remote = remote_with_bashrc("pull-guard");
+    let dst = Home::new("pull-guard-dst");
+    dst.ok(&["clone", remote.to_str().unwrap()]);
+    let before = dst.ok(&["rev-parse", "HEAD"]).trim().to_string();
+    push_evil_commit(&remote, "pull-guard-evil", ".local/share/kist/repo.git/pwn");
+
+    let out = dst.kist(&["pull"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("internal path"), "{stderr}");
+    assert!(!dst.data_dir().join("repo.git/pwn").exists());
+    let after = dst.ok(&["rev-parse", "HEAD"]).trim().to_string();
+    assert_eq!(before, after);
+    let _ = fs::remove_dir_all(&remote);
+}
+
+#[test]
 fn two_backups_in_the_same_second_are_kept() {
     let h = Home::new("alt-two-backups");
     h.write("mon.conf##default", "from repo\n");
@@ -746,5 +764,21 @@ fn checkout_rejects_dangling_commit_with_internal_paths() {
     assert!(stderr.contains("internal path"), "{stderr}");
     assert!(!dst.path(".config/kist/hooks/pre_alt").exists());
     assert_eq!(dst.ok(&["rev-parse", "HEAD"]).trim(), before);
+    let _ = fs::remove_dir_all(&remote);
+}
+#[test]
+fn pull_rejects_arguments() {
+    let remote = remote_with_bashrc("pull-args");
+    let dst = Home::new("pull-args-dst");
+    dst.ok(&["clone", remote.to_str().unwrap()]);
+    let before = dst.ok(&["rev-parse", "HEAD"]).trim().to_string();
+    push_evil_commit(&remote, "pull-args-evil", ".bashrc");
+
+    let out = dst.kist(&["pull", "origin", "main"]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("takes no arguments"), "{stderr}");
+    assert_eq!(dst.ok(&["rev-parse", "HEAD"]).trim(), before);
+    assert_eq!(dst.read(".bashrc"), "bash\n");
     let _ = fs::remove_dir_all(&remote);
 }

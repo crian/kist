@@ -24,6 +24,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
 
 ### Changed
 
+- `kist pull` takes no arguments (exit code 2 otherwise) and runs
+  `fetch` → internal-path guard → `merge FETCH_HEAD`.
 - Parse kist's own subcommand options strictly: unknown options,
   missing values, excess positionals, a missing `clone` URL,
   conflicting `--bootstrap`/`--no-bootstrap`, and a missing/unknown

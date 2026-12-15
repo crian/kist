@@ -115,7 +115,9 @@ fn main() -> ExitCode {
                     | "cherry-pick"
             );
             let mut res;
-            if is_checkout_family {
+            if cmd == "pull" {
+                res = handle_pull(&paths);
+            } else if is_checkout_family {
                 match guard_checkout_args(&paths, cmd, sub_args)
                     .and_then(|()| git::guard_local_trees(&paths))
                 {
@@ -152,6 +154,18 @@ fn main() -> ExitCode {
     }
 
     ExitCode::from(exit_code)
+}
+
+fn handle_pull(paths: &Paths) -> u8 {
+    let res = git::run_git(paths, &["fetch".into()]);
+    if res != 0 {
+        return res;
+    }
+    if let Err(e) = git::guard_local_trees(paths) {
+        eprintln!("kist: {e}");
+        return 1;
+    }
+    git::run_git(paths, &["merge".into(), "FETCH_HEAD".into()])
 }
 
 fn guard_checkout_args(paths: &Paths, _cmd: &str, sub_args: &[String]) -> Result<(), String> {

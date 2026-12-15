@@ -47,6 +47,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
   everything.
 - `hide`/`meta` restore fails when HEAD cannot be listed and refuses
   a symlinked or non-directory `meta` root.
+- `perms` now also sets `0600` on `.ssh/config` and
+  `.ssh/authorized_keys`.
 
 ### Notes
 

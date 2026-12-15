@@ -872,3 +872,31 @@ fn hide_fails_when_head_cannot_be_listed() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("failed to list meta files"), "{stderr}");
 }
+
+#[test]
+fn perms_secures_ssh_config_and_authorized_keys() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let h = Home::new("perms-ssh");
+    for (name, mode) in [
+        ("config", 0o666),
+        ("authorized_keys", 0o664),
+        ("known_hosts", 0o666),
+        ("id_ed25519.pub", 0o666),
+    ] {
+        h.write(&format!(".ssh/{name}"), "data\n");
+        fs::set_permissions(
+            h.path(&format!(".ssh/{name}")),
+            fs::Permissions::from_mode(mode),
+        )
+        .unwrap();
+    }
+
+    h.ok(&["perms"]);
+
+    let mode = |rel: &str| fs::metadata(h.path(rel)).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode(".ssh/config"), 0o600);
+    assert_eq!(mode(".ssh/authorized_keys"), 0o600);
+    assert_eq!(mode(".ssh/known_hosts"), 0o666);
+    assert_eq!(mode(".ssh/id_ed25519.pub"), 0o666);
+}

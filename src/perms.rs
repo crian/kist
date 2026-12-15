@@ -49,8 +49,6 @@ pub fn cmd_perms(paths: &Paths) -> u8 {
                         if name.ends_with(".pub")
                             || name == "known_hosts"
                             || name == "known_hosts.old"
-                            || name == "authorized_keys"
-                            || name == "config"
                         {
                             continue;
                         }

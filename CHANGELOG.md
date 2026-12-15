@@ -52,6 +52,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
 - `doctor` requires `tar` and the configured cipher tool (`age` or `gpg`)
   only when encryption is in use, and reports git older than 2.35 as
   too old when `hide` is active.
+- Release workflow fails on a tag/Cargo version mismatch and extracts
+  release notes by literal version prefix instead of a regex.
 
 ### Notes
 

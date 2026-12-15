@@ -17,6 +17,15 @@ jobs:
         with:
           targets: x86_64-unknown-linux-musl
 
+      - name: Check tag matches Cargo version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cargo_version="$(grep -m1 '^version = ' Cargo.toml | sed 's/^version = "\(.*\)"/\1/')"
+          if [ "$version" != "$cargo_version" ]; then
+            echo "tag $version does not match Cargo.toml version $cargo_version" >&2
+            exit 1
+          fi
+
       - name: Install musl toolchain
         run: sudo apt-get update && sudo apt-get install -y musl-tools file
 
@@ -48,8 +57,8 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           awk -v ver="$version" '
-            $0 ~ "^## \\[" ver "\\]" { capture = 1; next }
-            capture && /^## \[/ { exit }
+            index($0, "## [" ver "]") == 1 { capture = 1; next }
+            capture && index($0, "## [") == 1 { exit }
             capture { print }
           ' CHANGELOG.md | sed '/./,$!d' > release-notes.md
           if [ ! -s release-notes.md ]; then

@@ -40,6 +40,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
   root; non-empty backups are kept.
 - Fix shell completions: `help` no longer suggests subcommands, and
   bash/fish complete `--help`/`--version`.
+- `alt` mode-only fixes now only `chmod` instead of rewriting the
+  file, so inode, mtime, and hardlinks survive.
 
 ### Notes
 

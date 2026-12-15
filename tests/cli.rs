@@ -259,7 +259,7 @@ fn alt_dry_run_only_lists_what_a_real_run_would_do() {
 
 #[test]
 fn alt_reports_a_mode_only_fix_as_such() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     let h = Home::new("alt-mode-only");
     h.write("cfg##template", "host={{ kist.user }}\n");
@@ -268,14 +268,22 @@ fn alt_reports_a_mode_only_fix_as_such() {
     let want = fs::metadata(h.path("cfg")).unwrap().permissions().mode() & 0o7777;
 
     fs::set_permissions(h.path("cfg"), fs::Permissions::from_mode(0o600)).unwrap();
+    let before = fs::metadata(h.path("cfg")).unwrap();
+    let (ino, mtime, mtime_nsec) = (before.ino(), before.mtime(), before.mtime_nsec());
+    let content_before = h.read("cfg");
     let out = h.ok(&["alt"]);
 
     assert!(out.contains("Fixed mode"), "{out}");
     assert!(!out.contains("Rendered"), "{out}");
+    let after = fs::metadata(h.path("cfg")).unwrap();
+    assert_eq!(after.permissions().mode() & 0o7777, want);
+    assert_eq!(after.ino(), ino, "mode-only fix must not replace the file");
     assert_eq!(
-        fs::metadata(h.path("cfg")).unwrap().permissions().mode() & 0o7777,
-        want
+        (after.mtime(), after.mtime_nsec()),
+        (mtime, mtime_nsec),
+        "mode-only fix must not touch mtime"
     );
+    assert_eq!(h.read("cfg"), content_before);
     assert!(h.backups().is_empty());
 }
 

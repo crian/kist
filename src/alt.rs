@@ -468,6 +468,12 @@ fn write_target(src: &Path, dst: &Path, action: &Action) -> Result<(), String> {
         Action::Keep => Ok(()),
         Action::Link => create_symlink_atomic(src, dst)
             .map_err(|e| format!("failed to create symlink {}: {e}", dst.display())),
+        Action::Render {
+            mode,
+            mode_only: true,
+            ..
+        } => fs::set_permissions(dst, fs::Permissions::from_mode(*mode))
+            .map_err(|e| format!("failed to chmod {}: {e}", dst.display())),
         Action::Render { content, mode, .. } => write_atomic(dst, content, *mode),
     }
 }

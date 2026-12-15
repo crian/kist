@@ -774,6 +774,7 @@ fn checkout_rejects_dangling_commit_with_internal_paths() {
     assert_eq!(dst.ok(&["rev-parse", "HEAD"]).trim(), before);
     let _ = fs::remove_dir_all(&remote);
 }
+
 #[test]
 fn pull_rejects_arguments() {
     let remote = remote_with_bashrc("pull-args");
@@ -789,4 +790,58 @@ fn pull_rejects_arguments() {
     assert_eq!(dst.ok(&["rev-parse", "HEAD"]).trim(), before);
     assert_eq!(dst.read(".bashrc"), "bash\n");
     let _ = fs::remove_dir_all(&remote);
+}
+
+#[test]
+fn list_scopes_to_subdirectory_and_rejects_outside_home() {
+    let h = Home::new("list-subdir");
+    h.write(".bashrc", "bash\n");
+    h.write("sub/a.txt", "a\n");
+    h.write("sub/nested/b.txt", "b\n");
+    h.write("other/c.txt", "c\n");
+    h.track(&[".bashrc", "sub/a.txt", "sub/nested/b.txt", "other/c.txt"]);
+
+    let out = h.kist_in("sub", &["list"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut listed: Vec<&str> = stdout.lines().collect();
+    listed.sort_unstable();
+    assert_eq!(listed, vec!["sub/a.txt", "sub/nested/b.txt"]);
+
+    let out_all = h.kist_in("sub", &["list", "-a"]);
+    assert!(
+        out_all.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out_all.stderr)
+    );
+    let stdout_all = String::from_utf8_lossy(&out_all.stdout);
+    let mut listed_all: Vec<&str> = stdout_all.lines().collect();
+    listed_all.sort_unstable();
+    assert_eq!(
+        listed_all,
+        vec![".bashrc", "other/c.txt", "sub/a.txt", "sub/nested/b.txt"]
+    );
+
+    let outside =
+        std::env::temp_dir().join(format!("kist-test-{}-list-outside", std::process::id()));
+    let _ = fs::remove_dir_all(&outside);
+    fs::create_dir_all(&outside).unwrap();
+    let mut cmd = h.base_command(&["list"]);
+    let out_outside = cmd.current_dir(&outside).output().unwrap();
+    assert!(!out_outside.status.success());
+    assert!(
+        out_outside.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out_outside.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_outside.stderr).contains("outside $HOME"),
+        "{}",
+        String::from_utf8_lossy(&out_outside.stderr)
+    );
+    let _ = fs::remove_dir_all(&outside);
 }

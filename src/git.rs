@@ -314,18 +314,54 @@ pub fn cmd_init(paths: &Paths, force: bool) -> u8 {
 
 pub fn cmd_list(paths: &Paths, all: bool) -> u8 {
     if all {
-        run_git(paths, &["ls-files".into()])
-    } else {
-        let cwd = env::current_dir().unwrap_or_else(|_| paths.home.clone());
-        let rel = strip_home_prefix(&paths.home, &cwd)
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if rel.is_empty() {
-            run_git(paths, &["ls-files".into()])
-        } else {
-            run_git(paths, &["ls-files".into(), "--".into(), rel])
+        // `:/` + --full-name: list everything, cwd-independently and root-relative.
+        return run_git(
+            paths,
+            &[
+                "ls-files".into(),
+                "--full-name".into(),
+                "--".into(),
+                ":/".into(),
+            ],
+        );
+    }
+    let cwd = match env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(e) => {
+            eprintln!("kist: failed to determine current directory: {e}");
+            return 1;
+        }
+    };
+    let Some(rel_path) = strip_home_prefix(&paths.home, &cwd) else {
+        eprintln!(
+            "kist: current directory is outside $HOME: {}",
+            cwd.display()
+        );
+        return 1;
+    };
+    let rel = rel_path.to_string_lossy().into_owned();
+    let Some(bytes) = git_output_bytes(paths, &["ls-files", "-z", "--full-name", "--", ":/"])
+    else {
+        eprintln!("kist: failed to list tracked files");
+        return 1;
+    };
+    // Filter in Rust: a pathspec would be resolved against cwd by git.
+    let prefix = format!("{rel}/");
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    for raw in bytes.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+        let matched = rel.is_empty() || raw == rel.as_bytes() || raw.starts_with(prefix.as_bytes());
+        if matched
+            && out
+                .write_all(raw)
+                .and_then(|()| out.write_all(b"\n"))
+                .is_err()
+        {
+            eprintln!("kist: failed to write file list");
+            return 1;
         }
     }
+    0
 }
 
 pub fn cmd_enter(paths: &Paths, cmd_args: &[String]) -> u8 {

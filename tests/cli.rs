@@ -548,6 +548,77 @@ fn pull_guard_runs_between_fetch_and_merge() {
 }
 
 #[test]
+fn pull_without_upstream_fails_and_merges_nothing() {
+    let remote = bare_remote("pull-no-upstream");
+    let h = Home::new("pull-no-upstream-dst");
+    h.write(".bashrc", "bash\n");
+    h.track(&[".bashrc"]);
+    h.ok(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    h.ok(&["push", "-q", "origin", "HEAD:main"]);
+    push_evil_commit(&remote, "pull-no-upstream-evil", ".bashrc");
+
+    let out = h.kist(&["pull"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no upstream"), "{stderr}");
+    assert_eq!(h.read(".bashrc"), "bash\n");
+    let _ = fs::remove_dir_all(&remote);
+}
+
+#[test]
+fn pull_detached_head_fails_and_merges_nothing() {
+    let remote = remote_with_bashrc("pull-detached");
+    let dst = Home::new("pull-detached-dst");
+    dst.ok(&["clone", remote.to_str().unwrap()]);
+    dst.ok(&["checkout", "--detach", "HEAD"]);
+    let before = dst.ok(&["rev-parse", "HEAD"]).trim().to_string();
+    push_evil_commit(&remote, "pull-detached-evil", ".bashrc");
+
+    let out = dst.kist(&["pull"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("detached"), "{stderr}");
+    assert_eq!(dst.read(".bashrc"), "bash\n");
+    assert_eq!(dst.ok(&["rev-parse", "HEAD"]).trim(), before);
+    let _ = fs::remove_dir_all(&remote);
+}
+
+#[test]
+fn pull_with_dead_upstream_fails_and_merges_nothing() {
+    let remote = remote_with_bashrc("pull-dead-upstream");
+    let dst = Home::new("pull-dead-upstream-dst");
+    dst.ok(&["clone", remote.to_str().unwrap()]);
+    dst.ok(&["config", "branch.main.merge", "refs/heads/gone"]);
+    let before = dst.ok(&["rev-parse", "HEAD"]).trim().to_string();
+    push_evil_commit(&remote, "pull-dead-upstream-evil", ".bashrc");
+
+    let out = dst.kist(&["pull"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("does not exist"), "{stderr}");
+    assert_eq!(dst.read(".bashrc"), "bash\n");
+    assert_eq!(dst.ok(&["rev-parse", "HEAD"]).trim(), before);
+    let _ = fs::remove_dir_all(&remote);
+}
+
+#[test]
+fn pull_fast_forwards_to_upstream() {
+    let remote = remote_with_bashrc("pull-upstream");
+    let dst = Home::new("pull-upstream-dst");
+    dst.ok(&["clone", remote.to_str().unwrap()]);
+    push_evil_commit(&remote, "pull-upstream-evil", ".bashrc");
+
+    let out = dst.kist(&["pull"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(dst.read(".bashrc"), "evil\n");
+    let _ = fs::remove_dir_all(&remote);
+}
+
+#[test]
 fn two_backups_in_the_same_second_are_kept() {
     let h = Home::new("alt-two-backups");
     h.write("mon.conf##default", "from repo\n");

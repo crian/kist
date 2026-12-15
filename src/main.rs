@@ -156,39 +156,6 @@ fn main() -> ExitCode {
     ExitCode::from(exit_code)
 }
 
-fn handle_pull(paths: &Paths) -> u8 {
-    let res = git::run_git(paths, &["fetch".into()]);
-    if res != 0 {
-        return res;
-    }
-    if let Err(e) = git::guard_local_trees(paths) {
-        eprintln!("kist: {e}");
-        return 1;
-    }
-    git::run_git(paths, &["merge".into(), "FETCH_HEAD".into()])
-}
-
-fn guard_checkout_args(paths: &Paths, _cmd: &str, sub_args: &[String]) -> Result<(), String> {
-    let mut options_done = false;
-    for arg in sub_args {
-        if !options_done && arg == "--" {
-            options_done = true;
-            continue;
-        }
-        if !options_done && arg.starts_with('-') && arg != "-" {
-            continue;
-        }
-        if let Some(sha) = git::resolve_commitish(paths, arg) {
-            git::assert_no_internal_tree_paths(paths, &sha)?;
-        } else if git::is_internal_rel_path(paths, arg) {
-            return Err(format!(
-                "refusing to check out internal path from repository: {arg}"
-            ));
-        }
-    }
-    Ok(())
-}
-
 struct ParsedArgs<'a> {
     flags: Vec<&'a str>,
     values: Vec<(&'a str, &'a str)>,
@@ -310,6 +277,73 @@ fn parse_args<'a>(
         ));
     }
     Ok(parsed)
+}
+
+fn handle_pull(paths: &Paths) -> u8 {
+    let res = git::run_git(paths, &["fetch".into()]);
+    if res != 0 {
+        return res;
+    }
+    let upstream = git::git_output(
+        paths,
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ],
+    )
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty());
+    let Some(upstream) = upstream else {
+        let branch = git::git_output(paths, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        match branch {
+            None => {
+                eprintln!("kist: detached HEAD has no upstream; check out a branch to pull")
+            }
+            Some(name) => {
+                let key = format!("branch.{name}.merge");
+                if sys::git_config_get(paths, &key).is_some() {
+                    eprintln!(
+                        "kist: upstream for branch '{name}' does not exist; fetch it first or set a valid upstream with 'kist branch --set-upstream-to=origin/<branch>'"
+                    );
+                } else {
+                    eprintln!(
+                        "kist: no upstream configured for the current branch; set one with 'kist branch --set-upstream-to=origin/<branch>'"
+                    );
+                }
+            }
+        }
+        return 1;
+    };
+    if let Err(e) = git::guard_local_trees(paths) {
+        eprintln!("kist: {e}");
+        return 1;
+    }
+    git::run_git(paths, &["merge".into(), upstream])
+}
+
+fn guard_checkout_args(paths: &Paths, _cmd: &str, sub_args: &[String]) -> Result<(), String> {
+    let mut options_done = false;
+    for arg in sub_args {
+        if !options_done && arg == "--" {
+            options_done = true;
+            continue;
+        }
+        if !options_done && arg.starts_with('-') && arg != "-" {
+            continue;
+        }
+        if let Some(sha) = git::resolve_commitish(paths, arg) {
+            git::assert_no_internal_tree_paths(paths, &sha)?;
+        } else if git::is_internal_rel_path(paths, arg) {
+            return Err(format!(
+                "refusing to check out internal path from repository: {arg}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn handle_clone(paths: &Paths, parsed: &ParsedArgs) -> u8 {

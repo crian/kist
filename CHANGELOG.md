@@ -25,7 +25,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
 ### Changed
 
 - `kist pull` takes no arguments (exit code 2 otherwise) and runs
-  `fetch` → internal-path guard → `merge FETCH_HEAD`.
+  `fetch` → resolve upstream → internal-path guard →
+  `merge <upstream>`.
 - Parse kist's own subcommand options strictly: unknown options,
   missing values, excess positionals, a missing `clone` URL,
   conflicting `--bootstrap`/`--no-bootstrap`, and a missing/unknown
@@ -33,6 +34,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
 
 ### Fixed
 
+- `kist pull` merges the current branch's upstream instead of
+  `FETCH_HEAD`; without an upstream it aborts with a hint, naming a
+  detached HEAD or a configured but missing upstream ("does not
+  exist") instead.
 - Create backup directories uniquely (`<kind>-<nanos>-<pid>-<attempt>`)
   with `0700` on root and directory, so backups in the same second no
   longer collide.

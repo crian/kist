@@ -82,10 +82,26 @@ pub fn restore_meta(paths: &Paths) -> u8 {
     }
 
     let Some(tree_bytes) = git_output_bytes(paths, &ls_args) else {
-        return 0;
+        eprintln!("kist: failed to list meta files in HEAD");
+        return 1;
     };
 
     let meta_dir = paths.config_dir.join("meta");
+    match fs::symlink_metadata(&meta_dir) {
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_dir() => {
+            eprintln!(
+                "kist: refusing to write meta files: {} is not a directory",
+                meta_dir.display()
+            );
+            return 1;
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => {
+            eprintln!("kist: failed to stat {}: {e}", meta_dir.display());
+            return 1;
+        }
+    }
     let mut meta_state = load_meta_state(&paths.meta_state_file);
     let mut state_changed = false;
     let mut had_error = false;

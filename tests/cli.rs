@@ -845,3 +845,30 @@ fn list_scopes_to_subdirectory_and_rejects_outside_home() {
     );
     let _ = fs::remove_dir_all(&outside);
 }
+
+#[test]
+fn hide_refuses_symlinked_meta_root() {
+    let h = Home::new("meta-symlink-root");
+    h.write("README.md", "readme\n");
+    h.write(".config/kist/hide", "README.md\n");
+    h.track(&["README.md"]);
+    fs::create_dir_all(h.path("outside")).unwrap();
+    std::os::unix::fs::symlink(h.path("outside"), h.path(".config/kist/meta")).unwrap();
+
+    let out = h.kist(&["hide"]);
+    assert!(!out.status.success(), "symlinked meta root must fail");
+    assert!(!h.path("outside/README.md").exists());
+}
+
+#[test]
+fn hide_fails_when_head_cannot_be_listed() {
+    let h = Home::new("meta-no-head");
+    h.ok(&["init"]);
+    h.write("README.md", "readme\n");
+    h.write(".config/kist/hide", "README.md\n");
+
+    let out = h.kist(&["hide"]);
+    assert!(!out.status.success(), "missing HEAD must fail");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("failed to list meta files"), "{stderr}");
+}

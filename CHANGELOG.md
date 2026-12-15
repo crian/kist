@@ -45,6 +45,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
 - `list` from a subdirectory lists that directory's files (paths
   relative to `$HOME`); outside `$HOME` it fails instead of listing
   everything.
+- `hide`/`meta` restore fails when HEAD cannot be listed and refuses
+  a symlinked or non-directory `meta` root.
 
 ### Notes
 

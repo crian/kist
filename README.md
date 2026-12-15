@@ -167,7 +167,7 @@ Because `reset`, `restore` and `stash` are included, they can also create or ref
 
 ## Security
 
-- `clone` checks the HEAD tree before checkout and rejects internal paths (`~/.local/share/kist/`, `repo.git`, `backup`, `~/.config/kist/`, and their ancestors such as `.local` or `.config`); conflicting files are backed up only after a pre-pass.
+- `clone` checks the HEAD tree before checkout and rejects internal paths (`~/.local/share/kist/`, `repo.git`, `backup`, `~/.config/kist/hooks/` and `~/.config/kist/meta/`, and their ancestors such as `.local` or `.config`); tracked files such as `~/.config/kist/bootstrap`, `encrypt`, and `hide` remain clonable. Conflicting files are backed up only after a pre-pass.
 - `alt` skips internal targets with a warning and exit code 0. `decrypt` rejects internal paths in the staged archive; overwritten secrets are backed up with `0600` files.
 - Checkout family (`checkout`, `switch`, `merge`, `rebase`, `reset`, `restore`, `stash`, `revert`, `cherry-pick`): before running, positional arguments that resolve to a commit have their tree checked, other positionals are checked as paths, and HEAD, all refs, the first `FETCH_HEAD` entry, and the index are checked for internal paths.
 - `pull` takes no arguments (rejected with exit code 2) and runs `fetch` → resolve the current branch's upstream → guard → `merge <upstream>`; without an upstream it exits with a hint instead of merging. It always merges (rebase/`pull.ff` configuration is not replicated); use plain git if you need it.

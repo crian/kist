@@ -482,6 +482,7 @@ fn clone_rejects_internal_repo_paths() {
     let src = Home::new("clone-internal-src");
     src.write(".local/share/kist/repo.git/pwn", "evil\n");
     src.write(".local/share/kist/backup/x", "evil\n");
+    src.write(".config/kist/hooks/pre_alt", "evil\n");
     git_in(&src.dir, &["init", "-q", "-b", "main"]);
     git_in(
         &src.dir,
@@ -489,6 +490,7 @@ fn clone_rejects_internal_repo_paths() {
             "add",
             ".local/share/kist/repo.git/pwn",
             ".local/share/kist/backup/x",
+            ".config/kist/hooks/pre_alt",
         ],
     );
     git_in(&src.dir, &["commit", "-q", "-m", "internal"]);
@@ -505,7 +507,33 @@ fn clone_rejects_internal_repo_paths() {
     assert!(stderr.contains("internal path"), "{stderr}");
     assert!(!dst.path(".local/share/kist/repo.git/pwn").exists());
     assert!(!dst.path(".local/share/kist/backup/x").exists());
+    assert!(!dst.path(".config/kist/hooks/pre_alt").exists());
     assert!(!dst.data_dir().join("repo.git").exists());
+    let _ = fs::remove_dir_all(&remote);
+}
+
+#[test]
+fn clone_allows_tracked_bootstrap_file() {
+    let remote = bare_remote("clone-bootstrap");
+    let src = Home::new("clone-bootstrap-src");
+    src.write(".config/kist/bootstrap", "#!/bin/sh\ntrue\n");
+    git_in(&src.dir, &["init", "-q", "-b", "main"]);
+    git_in(&src.dir, &["add", ".config/kist/bootstrap"]);
+    git_in(&src.dir, &["commit", "-q", "-m", "bootstrap"]);
+    git_in(
+        &src.dir,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git_in(&src.dir, &["push", "-q", "origin", "HEAD:main"]);
+
+    let dst = Home::new("clone-bootstrap-dst");
+    let out = dst.kist(&["clone", remote.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(dst.read(".config/kist/bootstrap"), "#!/bin/sh\ntrue\n");
     let _ = fs::remove_dir_all(&remote);
 }
 

@@ -98,34 +98,42 @@ fn strip_home_prefix(home: &Path, target: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-pub fn is_internal_rel_path(paths: &Paths, rel: &str) -> bool {
+fn internal_prefixes(paths: &Paths) -> Vec<PathBuf> {
     if paths.data_dir == paths.home {
-        return true;
+        return vec![PathBuf::new()];
     }
+    let backup_dir = paths.data_dir.join("backup");
+    let dirs = [
+        paths.data_dir.clone(),
+        paths.repo_dir.clone(),
+        backup_dir,
+        paths.config_dir.join("hooks"),
+        paths.config_dir.join("meta"),
+    ];
+    dirs.iter()
+        .filter_map(|dir| strip_home_prefix(&paths.home, dir))
+        .collect()
+}
+
+fn is_internal_with_prefixes(prefixes: &[PathBuf], rel: &str) -> bool {
     if rel.is_empty() {
-        return false;
+        return prefixes.iter().any(|p| p.as_os_str().is_empty());
     }
     let rel_path = Path::new(rel);
-    let backup_dir = paths.data_dir.join("backup");
-    for dir in [
-        paths.data_dir.as_path(),
-        paths.repo_dir.as_path(),
-        backup_dir.as_path(),
-        paths.config_dir.as_path(),
-    ] {
-        if let Some(prefix) = strip_home_prefix(&paths.home, dir) {
-            if prefix.as_os_str().is_empty() {
-                return true;
-            }
-            if rel_path.starts_with(&prefix) || prefix.starts_with(rel_path) {
-                return true;
-            }
-        }
-    }
-    false
+    prefixes.iter().any(|prefix| {
+        prefix.as_os_str().is_empty()
+            || rel_path.starts_with(prefix)
+            || prefix.starts_with(rel_path)
+    })
+}
+
+pub fn is_internal_rel_path(paths: &Paths, rel: &str) -> bool {
+    let prefixes = internal_prefixes(paths);
+    is_internal_with_prefixes(&prefixes, rel)
 }
 
 fn check_rel_entries(paths: &Paths, raw: &[u8], source: &str) -> Result<(), String> {
+    let prefixes = internal_prefixes(paths);
     for entry in raw.split(|&b| b == 0).filter(|s| !s.is_empty()) {
         let rel = std::str::from_utf8(entry).map_err(|_| {
             format!(
@@ -133,7 +141,7 @@ fn check_rel_entries(paths: &Paths, raw: &[u8], source: &str) -> Result<(), Stri
                 String::from_utf8_lossy(entry)
             )
         })?;
-        if is_internal_rel_path(paths, rel) {
+        if is_internal_with_prefixes(&prefixes, rel) {
             return Err(format!(
                 "refusing to check out internal path from repository: {rel}"
             ));
@@ -424,6 +432,7 @@ mod tests {
             ".local/share/kist/backup/x",
             ".local/share/kist/archive",
             ".config/kist/hooks/pre_alt",
+            ".config/kist/meta/README.md",
             ".local",
             ".local/share",
             ".config",
@@ -434,6 +443,9 @@ mod tests {
             ".bashrc",
             ".local/share/other",
             ".config/app/foo",
+            ".config/kist/bootstrap",
+            ".config/kist/encrypt",
+            ".config/kist/hide",
             ".localx",
         ] {
             assert!(!is_internal_rel_path(&paths, rel), "{rel}");

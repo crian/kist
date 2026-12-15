@@ -7,8 +7,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
 ### Security
 
 - `clone` rejects HEAD trees containing internal paths (data dir,
-  `repo.git`, `backup`, config dir, or their ancestors) before checkout
-  and removes the cloned repository.
+  `repo.git`, `backup`, the `hooks/` and `meta/` subdirectories of the
+  config dir, or their ancestors) before checkout and removes the
+  cloned repository; tracked `bootstrap`/`encrypt`/`hide` files in the
+  config dir remain clonable.
 - `alt` skips internal targets with a warning and keeps exit code 0
   (candidates and stale entries).
 - `decrypt` rejects staged files inside internal directories;

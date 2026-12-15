@@ -900,3 +900,47 @@ fn perms_secures_ssh_config_and_authorized_keys() {
     assert_eq!(mode(".ssh/known_hosts"), 0o666);
     assert_eq!(mode(".ssh/id_ed25519.pub"), 0o666);
 }
+
+#[test]
+fn doctor_exits_zero_without_encryption() {
+    let h = Home::new("doctor-no-encrypt");
+    h.ok(&["init"]);
+
+    let out = h.kist(&["doctor"]);
+    assert!(
+        out.status.success(),
+        "doctor must succeed without encryption"
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("git"), "{stdout}");
+}
+
+#[test]
+fn doctor_marks_encryption_tools_required() {
+    use std::os::unix::fs::PermissionsExt;
+
+    fn on_path(tool: &str) -> bool {
+        let Some(path_var) = std::env::var_os("PATH") else {
+            return false;
+        };
+        std::env::split_paths(&path_var).any(|dir| {
+            let candidate = dir.join(tool);
+            fs::metadata(&candidate)
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    }
+
+    let h = Home::new("doctor-encrypt");
+    h.ok(&["init"]);
+    h.write(".config/kist/encrypt", "\n");
+
+    let out = h.kist(&["doctor"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("tar"), "{stdout}");
+    assert!(stdout.contains("age"), "{stdout}");
+    // A missing required tool must surface as MISSING with a non-zero exit.
+    if ["tar", "age"].iter().any(|t| !on_path(t)) {
+        assert!(!out.status.success(), "{stdout}");
+        assert!(stdout.contains("MISSING (required)"), "{stdout}");
+    }
+}

@@ -49,6 +49,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
   a symlinked or non-directory `meta` root.
 - `perms` now also sets `0600` on `.ssh/config` and
   `.ssh/authorized_keys`.
+- `doctor` requires `tar` and the configured cipher tool (`age` or `gpg`)
+  only when encryption is in use, and reports git older than 2.35 as
+  too old when `hide` is active.
 
 ### Notes
 

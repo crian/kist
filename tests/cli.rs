@@ -549,6 +549,74 @@ fn two_backups_in_the_same_second_are_kept() {
 }
 
 #[test]
+fn unknown_flags_fail_without_running() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let h = Home::new("strict-args");
+    h.write("mon.conf##default", "from repo\n");
+    h.write("mon.conf", "PRECIOUS\n");
+    h.track(&["mon.conf##default"]);
+
+    let out = h.kist(&["alt", "--dry-runx"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(h.read("mon.conf"), "PRECIOUS\n");
+
+    h.write(".local/share/kist/archive", "dummy\n");
+    let bin = h.path("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let age = bin.join("age");
+    fs::write(&age, "#!/bin/sh\n: > \"$HOME/cipher-called\"\n").unwrap();
+    fs::set_permissions(&age, fs::Permissions::from_mode(0o755)).unwrap();
+    let path_env = bin.to_str().unwrap();
+
+    let out = h.kist_with_env(&["decrypt", "--lst"], &[("PATH", path_env)]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("unknown option"), "{stderr}");
+    assert!(!h.path("cipher-called").exists());
+
+    let hc = Home::new("strict-args-clone");
+    let out = hc.kist(&["clone", "https://example.invalid/x.git", "-b"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!hc.data_dir().join("repo.git").exists());
+
+    assert_eq!(h.kist(&["init", "--bogus"]).status.code(), Some(2));
+    assert_eq!(h.kist(&["list", "extra"]).status.code(), Some(2));
+    assert_eq!(h.kist(&["perms", "-x"]).status.code(), Some(2));
+    assert_eq!(
+        h.kist(&["introspect", "commands", "extra"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(h.kist(&["introspect"]).status.code(), Some(2));
+    assert_eq!(h.kist(&["introspect", "bogus"]).status.code(), Some(2));
+    assert_eq!(h.kist(&["clone"]).status.code(), Some(2));
+
+    let out = h.kist(&["alt", "-n"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = h.kist_with_env(&["decrypt", "-l"], &[("PATH", path_env)]);
+    assert_ne!(out.status.code(), Some(2));
+    let out = h.kist(&["list", "-a"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = h.kist(&["init", "-f"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
 fn clone_rejects_internal_ancestor_paths() {
     let remote = bare_remote("clone-ancestor");
     let src = Home::new("clone-ancestor-src");

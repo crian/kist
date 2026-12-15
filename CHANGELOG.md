@@ -22,6 +22,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
 - Repository trees and index entries with non-UTF-8 paths are rejected
   by the guards; `alt` skips such entries.
 
+### Changed
+
+- Parse kist's own subcommand options strictly: unknown options,
+  missing values, excess positionals, a missing `clone` URL,
+  conflicting `--bootstrap`/`--no-bootstrap`, and a missing/unknown
+  `introspect` category exit with code 2 before paths or hooks.
+
 ### Fixed
 
 - Create backup directories uniquely (`<kind>-<nanos>-<pid>-<attempt>`)

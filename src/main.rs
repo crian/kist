@@ -46,6 +46,15 @@ fn main() -> ExitCode {
         _ => {}
     }
 
+    let sub_args = &args[1..];
+    let parsed = match parse_command(cmd, sub_args) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("kist: {e}");
+            return ExitCode::from(2);
+        }
+    };
+
     let paths = match Paths::resolve() {
         Ok(p) => p,
         Err(e) => {
@@ -61,17 +70,17 @@ fn main() -> ExitCode {
 
     let exit_code = match cmd {
         "init" => {
-            let force = args.iter().skip(1).any(|a| a == "-f" || a == "--force");
+            let force = parsed.flags.iter().any(|&f| f == "-f" || f == "--force");
             git::cmd_init(&paths, force)
         }
-        "clone" => handle_clone(&paths, &args[1..]),
+        "clone" => handle_clone(&paths, &parsed),
         "alt" => {
-            let dry_run = args.iter().skip(1).any(|a| a == "-n" || a == "--dry-run");
+            let dry_run = parsed.flags.iter().any(|&f| f == "-n" || f == "--dry-run");
             alt::cmd_alt(&paths, dry_run)
         }
         "encrypt" => encrypt::cmd_encrypt(&paths),
         "decrypt" => {
-            let list_only = args.iter().skip(1).any(|a| a == "-l" || a == "--list");
+            let list_only = parsed.flags.iter().any(|&f| f == "-l" || f == "--list");
             encrypt::cmd_decrypt(&paths, list_only)
         }
         "perms" => perms::cmd_perms(&paths),
@@ -86,12 +95,12 @@ fn main() -> ExitCode {
         }
         "bootstrap" => run_bootstrap(&paths),
         "list" => {
-            let all = args.iter().skip(1).any(|a| a == "-a" || a == "--all");
+            let all = parsed.flags.iter().any(|&f| f == "-a" || f == "--all");
             git::cmd_list(&paths, all)
         }
-        "enter" => git::cmd_enter(&paths, &args[1..]),
+        "enter" => git::cmd_enter(&paths, sub_args),
         "doctor" => doctor::cmd_doctor(&paths),
-        "introspect" => handle_introspect(args.get(1).map(String::as_str)),
+        "introspect" => handle_introspect(parsed.positionals.first().copied()),
         _ => {
             let is_checkout_family = matches!(
                 cmd,
@@ -107,7 +116,7 @@ fn main() -> ExitCode {
             );
             let mut res;
             if is_checkout_family {
-                match guard_checkout_args(&paths, cmd, &args[1..])
+                match guard_checkout_args(&paths, cmd, sub_args)
                     .and_then(|()| git::guard_local_trees(&paths))
                 {
                     Ok(()) => res = git::run_git(&paths, &args),
@@ -166,33 +175,138 @@ fn guard_checkout_args(paths: &Paths, _cmd: &str, sub_args: &[String]) -> Result
     Ok(())
 }
 
-fn handle_clone(paths: &Paths, args: &[String]) -> u8 {
-    let mut url: Option<&str> = None;
-    let mut branch: Option<&str> = None;
-    let mut force_boot = false;
-    let mut no_boot = false;
+struct ParsedArgs<'a> {
+    flags: Vec<&'a str>,
+    values: Vec<(&'a str, &'a str)>,
+    positionals: Vec<&'a str>,
+}
 
+fn parse_command<'a>(cmd: &str, sub_args: &'a [String]) -> Result<ParsedArgs<'a>, String> {
+    match cmd {
+        "init" => parse_args("init", sub_args, &["-f", "--force"], &[], 0),
+        "clone" => {
+            let p = parse_args(
+                "clone",
+                sub_args,
+                &["--bootstrap", "--no-bootstrap"],
+                &["-b", "--branch"],
+                1,
+            )?;
+            if p.positionals.is_empty() {
+                return Err(
+                    "missing <url>; usage: kist clone [-b <branch>] [--bootstrap|--no-bootstrap] <url>"
+                        .to_string(),
+                );
+            }
+            if p.flags.contains(&"--bootstrap") && p.flags.contains(&"--no-bootstrap") {
+                return Err("--bootstrap and --no-bootstrap cannot be used together".to_string());
+            }
+            Ok(p)
+        }
+        "alt" => parse_args("alt", sub_args, &["-n", "--dry-run"], &[], 0),
+        "decrypt" => parse_args("decrypt", sub_args, &["-l", "--list"], &[], 0),
+        "list" => parse_args("list", sub_args, &["-a", "--all"], &[], 0),
+        "encrypt" | "perms" | "meta" | "hide" | "bootstrap" | "doctor" => {
+            parse_args(cmd, sub_args, &[], &[], 0)
+        }
+        "introspect" => {
+            let p = parse_args("introspect", sub_args, &[], &[], 1)?;
+            match p.positionals.first().copied() {
+                Some("commands" | "configs") => Ok(p),
+                Some(other) => Err(format!(
+                    "unknown introspect category '{other}' (expected 'commands' or 'configs')"
+                )),
+                None => Err(
+                    "missing introspect category; usage: kist introspect <commands|configs>"
+                        .to_string(),
+                ),
+            }
+        }
+        "pull" => {
+            if sub_args.is_empty() {
+                Ok(ParsedArgs {
+                    flags: Vec::new(),
+                    values: Vec::new(),
+                    positionals: Vec::new(),
+                })
+            } else {
+                Err("'kist pull' takes no arguments; use 'kist fetch <args>' followed by 'kist merge FETCH_HEAD' (or plain git) instead".to_string())
+            }
+        }
+        _ => Ok(ParsedArgs {
+            flags: Vec::new(),
+            values: Vec::new(),
+            positionals: Vec::new(),
+        }),
+    }
+}
+
+fn parse_args<'a>(
+    cmd: &str,
+    args: &'a [String],
+    flags: &[&str],
+    value_opts: &[&str],
+    max_pos: usize,
+) -> Result<ParsedArgs<'a>, String> {
+    let mut parsed = ParsedArgs {
+        flags: Vec::new(),
+        values: Vec::new(),
+        positionals: Vec::new(),
+    };
+    let mut options_done = false;
     let mut i = 0;
     while i < args.len() {
-        match args[i].as_str() {
-            "-b" | "--branch" => {
-                i += 1;
-                if i < args.len() {
-                    branch = Some(&args[i]);
-                }
-            }
-            "--bootstrap" => force_boot = true,
-            "--no-bootstrap" => no_boot = true,
-            s if !s.starts_with('-') && url.is_none() => url = Some(s),
-            _ => {}
+        let arg = args[i].as_str();
+        if !options_done && arg == "--" {
+            options_done = true;
+            i += 1;
+            continue;
         }
-        i += 1;
+        if options_done || !arg.starts_with('-') || arg == "-" {
+            if parsed.positionals.len() >= max_pos {
+                return Err(format!("unexpected argument '{arg}'"));
+            }
+            parsed.positionals.push(arg);
+            i += 1;
+            continue;
+        }
+        if flags.contains(&arg) {
+            parsed.flags.push(arg);
+            i += 1;
+            continue;
+        }
+        if value_opts.contains(&arg) {
+            if i + 1 >= args.len() {
+                return Err(format!("option '{arg}' requires a value"));
+            }
+            parsed.values.push((arg, args[i + 1].as_str()));
+            i += 2;
+            continue;
+        }
+        if let Some((name, value)) = arg.split_once('=')
+            && name.starts_with("--")
+            && value_opts.contains(&name)
+        {
+            parsed.values.push((name, value));
+            i += 1;
+            continue;
+        }
+        return Err(format!(
+            "unknown option '{arg}' for '{cmd}' (see 'kist help')"
+        ));
     }
+    Ok(parsed)
+}
 
-    let Some(u) = url else {
-        eprintln!("Usage: kist clone [-b <branch>] [--bootstrap|--no-bootstrap] <url>");
-        return 1;
-    };
+fn handle_clone(paths: &Paths, parsed: &ParsedArgs) -> u8 {
+    let u = parsed.positionals[0];
+    let branch = parsed
+        .values
+        .iter()
+        .find(|(name, _)| *name == "-b" || *name == "--branch")
+        .map(|(_, value)| *value);
+    let force_boot = parsed.flags.contains(&"--bootstrap");
+    let no_boot = parsed.flags.contains(&"--no-bootstrap");
 
     let res = clone::cmd_clone(paths, u, branch);
     if res != 0 {
@@ -343,7 +457,7 @@ USAGE:
     kist <command> [args...]
 
 COMMANDS:
-    init [-f]                 Initialize a new bare dotfile repository
+    init [-f|--force]         Initialize a new bare dotfile repository
     clone [opts] <url>        Clone a dotfile repo and back up conflicts
     alt [-n|--dry-run]        Resolve ## alternate symlinks and templates
     encrypt                   Encrypt files listed in ~/.config/kist/encrypt

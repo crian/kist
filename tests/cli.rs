@@ -647,6 +647,21 @@ fn pull_fast_forwards_to_upstream() {
 }
 
 #[test]
+fn restore_accepts_internal_ancestor_paths() {
+    let h = Home::new("restore-ancestors");
+    h.write(".config/app/config", "v1\n");
+    h.write(".local/share/other", "v1\n");
+    h.track(&[".config/app/config", ".local/share/other"]);
+    h.write(".config/app/config", "v2\n");
+    h.write(".local/share/other", "v2\n");
+
+    h.ok(&["restore", "--", ".config"]);
+    assert_eq!(h.read(".config/app/config"), "v1\n");
+    h.ok(&["restore", "--", ".local"]);
+    assert_eq!(h.read(".local/share/other"), "v1\n");
+}
+
+#[test]
 fn two_backups_in_the_same_second_are_kept() {
     let h = Home::new("alt-two-backups");
     h.write("mon.conf##default", "from repo\n");

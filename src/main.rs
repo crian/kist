@@ -337,10 +337,6 @@ fn guard_checkout_args(paths: &Paths, _cmd: &str, sub_args: &[String]) -> Result
         }
         if let Some(sha) = git::resolve_commitish(paths, arg) {
             git::assert_no_internal_tree_paths(paths, &sha)?;
-        } else if git::is_internal_rel_path(paths, arg) {
-            return Err(format!(
-                "refusing to check out internal path from repository: {arg}"
-            ));
         }
     }
     Ok(())

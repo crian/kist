@@ -18,7 +18,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
   back on failure.
 - Checkout-family passthrough (`checkout`, `switch`, `merge`, `rebase`,
   `reset`, `restore`, `stash`, `revert`, `cherry-pick`) checks
-  positional commit trees and paths plus HEAD, all refs, the first
+  positional commit trees plus HEAD, all refs, the first
   `FETCH_HEAD` entry, and the index before running git, independent of
   the current directory.
 - Repository trees and index entries with non-UTF-8 paths are rejected
@@ -40,6 +40,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
   `FETCH_HEAD`; without an upstream it aborts with a hint, naming a
   detached HEAD or a configured but missing upstream ("does not
   exist") instead.
+- Path arguments are no longer rejected as internal paths, so e.g.
+  `kist restore -- .config` works like plain git.
 - Create backup directories uniquely (`<kind>-<nanos>-<pid>-<attempt>`)
   with `0700` on root and directory, so backups in the same second no
   longer collide.

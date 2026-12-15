@@ -538,6 +538,30 @@ fn clone_allows_tracked_bootstrap_file() {
 }
 
 #[test]
+fn clone_empty_remote_succeeds() {
+    let remote = bare_remote("clone-empty");
+    git_in(&remote, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+
+    let dst = Home::new("clone-empty-dst");
+    let out = dst.kist(&["clone", remote.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("empty"), "{stdout}");
+    assert!(dst.data_dir().join("repo.git").is_dir());
+
+    dst.ok(&["status"]);
+    dst.write(".bashrc", "bash\n");
+    dst.ok(&["add", ".bashrc"]);
+    dst.ok(&["commit", "-q", "-m", "first"]);
+    assert!(dst.ok(&["log", "--oneline"]).contains("first"));
+    let _ = fs::remove_dir_all(&remote);
+}
+
+#[test]
 fn alt_skips_internal_targets() {
     let h = Home::new("alt-internal");
     h.ok(&["init"]);

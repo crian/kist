@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::git::{
-    assert_no_internal_tree_paths, configure_repo, git_output, git_output_bytes, run_git,
-    run_git_quiet,
+    assert_no_internal_tree_paths, configure_repo, git_output, git_output_bytes, resolve_commitish,
+    run_git, run_git_quiet,
 };
 use crate::sys::{Paths, create_backup_dir, is_safe_rel_path, move_file_safe};
 
@@ -64,7 +64,12 @@ pub fn cmd_clone(paths: &Paths, url: &str, branch: Option<&str>) -> u8 {
         let _ = fs::remove_dir_all(&paths.repo_dir);
         return fetch_cfg;
     }
-    if run_git_quiet(paths, &["fetch", "origin"], "git fetch origin") == 0
+    // An unborn HEAD has no commit to guard; a missing object still fails below.
+    let head_sha = resolve_commitish(paths, "HEAD");
+    let empty = head_sha.is_none() && is_unborn_head(paths);
+
+    if !empty
+        && run_git_quiet(paths, &["fetch", "origin"], "git fetch origin") == 0
         && let Some(head_ref) = git_output(paths, &["symbolic-ref", "--short", "HEAD"])
     {
         let branch_name = head_ref.trim();
@@ -81,10 +86,19 @@ pub fn cmd_clone(paths: &Paths, url: &str, branch: Option<&str>) -> u8 {
         }
     }
 
-    if let Err(e) = assert_no_internal_tree_paths(paths, "HEAD") {
+    let guard_rev = head_sha.as_deref().unwrap_or("HEAD");
+    if !empty && let Err(e) = assert_no_internal_tree_paths(paths, guard_rev) {
         eprintln!("kist: {e}");
         let _ = fs::remove_dir_all(&paths.repo_dir);
         return 1;
+    }
+
+    if empty {
+        println!(
+            "Cloned empty repository into {} (no commits yet)",
+            paths.home.display()
+        );
+        return 0;
     }
 
     let checkout = Command::new("git")
@@ -131,6 +145,14 @@ pub fn cmd_clone(paths: &Paths, url: &str, branch: Option<&str>) -> u8 {
             1
         }
     }
+}
+
+fn is_unborn_head(paths: &Paths) -> bool {
+    // A symref to a missing ref is unborn; a ref to a missing object is not.
+    let Some(target) = git_output(paths, &["symbolic-ref", "-q", "HEAD"]) else {
+        return false;
+    };
+    git_output(paths, &["show-ref", "--verify", "--quiet", target.trim()]).is_none()
 }
 
 type BackupMoves = Vec<(PathBuf, PathBuf)>;

@@ -36,6 +36,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
 
 ### Fixed
 
+- Clone of an empty repository now succeeds instead of failing on the
+  unborn HEAD.
 - `kist pull` merges the current branch's upstream instead of
   `FETCH_HEAD`; without an upstream it aborts with a hint, naming a
   detached HEAD or a configured but missing upstream ("does not

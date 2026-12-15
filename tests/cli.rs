@@ -662,6 +662,43 @@ fn restore_accepts_internal_ancestor_paths() {
 }
 
 #[test]
+fn merge_rejects_evil_second_fetch_head_entry() {
+    let remote = remote_with_bashrc("fetch-head-multi");
+    let evil = Home::new("fetch-head-multi-evil");
+    git_in(&evil.dir, &["clone", "-q", remote.to_str().unwrap(), "."]);
+    git_in(&evil.dir, &["checkout", "-q", "-b", "evil"]);
+    evil.write(".config/kist/hooks/pre_alt", "evil\n");
+    git_in(&evil.dir, &["add", ".config/kist/hooks/pre_alt"]);
+    git_in(&evil.dir, &["commit", "-q", "-m", "evil"]);
+    git_in(&evil.dir, &["push", "-q", "origin", "HEAD:evil"]);
+
+    let dst = Home::new("fetch-head-multi-dst");
+    dst.ok(&["clone", remote.to_str().unwrap()]);
+    let before = dst.ok(&["rev-parse", "HEAD"]).trim().to_string();
+    dst.ok(&["fetch", remote.to_str().unwrap(), "main", "evil"]);
+    dst.ok(&["update-ref", "-d", "refs/remotes/origin/evil"]);
+    let out = dst.kist(&["merge", "--ff-only", "FETCH_HEAD"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("internal path"), "{stderr}");
+    assert!(!dst.path(".config/kist/hooks/pre_alt").exists());
+    assert_eq!(dst.ok(&["rev-parse", "HEAD"]).trim(), before);
+
+    let clean_remote = remote_with_bashrc("fetch-head-clean");
+    let clean = Home::new("fetch-head-clean-dst");
+    clean.ok(&["clone", clean_remote.to_str().unwrap()]);
+    clean.ok(&["fetch", clean_remote.to_str().unwrap(), "main"]);
+    let out = clean.kist(&["merge", "--ff-only", "FETCH_HEAD"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = fs::remove_dir_all(&remote);
+    let _ = fs::remove_dir_all(&clean_remote);
+}
+
+#[test]
 fn two_backups_in_the_same_second_are_kept() {
     let h = Home::new("alt-two-backups");
     h.write("mon.conf##default", "from repo\n");

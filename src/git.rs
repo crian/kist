@@ -181,12 +181,10 @@ pub fn guard_local_trees(paths: &Paths) -> Result<(), String> {
         Ok(bytes) if bytes.iter().any(|b| !b.is_ascii_whitespace()) => {
             let text = std::str::from_utf8(&bytes)
                 .map_err(|_| "non-UTF-8 content in FETCH_HEAD".to_string())?;
-            let first = text
-                .lines()
-                .find(|l| !l.trim().is_empty())
-                .and_then(|l| l.split_whitespace().next());
-            if let Some(sha) = first {
-                assert_no_internal_tree_paths(paths, sha)?;
+            for line in text.lines().filter(|l| !l.trim().is_empty()) {
+                if let Some(sha) = line.split_whitespace().next() {
+                    assert_no_internal_tree_paths(paths, sha)?;
+                }
             }
         }
         Ok(_) => {}

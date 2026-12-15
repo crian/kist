@@ -18,9 +18,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
   back on failure.
 - Checkout-family passthrough (`checkout`, `switch`, `merge`, `rebase`,
   `reset`, `restore`, `stash`, `revert`, `cherry-pick`) checks
-  positional commit trees plus HEAD, all refs, the first
-  `FETCH_HEAD` entry, and the index before running git, independent of
-  the current directory.
+  positional commit trees plus HEAD, all refs, all `FETCH_HEAD`
+  entries, and the index before running git, independent of the
+  current directory.
 - Repository trees and index entries with non-UTF-8 paths are rejected
   by the guards; `alt` skips such entries.
 
@@ -66,12 +66,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
 
 ### Notes
 
-- Known limits: only the first `FETCH_HEAD` entry is checked;
-  range/tree-ish forms and source options (`HEAD:sub`, `a..b`,
-  `--source`, `-s`, `--onto`) are not handled specially and option
-  values are not parsed. Global git options, `bisect`/`clean`/`rm`/`mv`,
-  `am`/`apply`, and `enter` are unguarded. Case-insensitive filesystems
-  are not covered.
+- Known limits: range/tree-ish forms and source options (`HEAD:sub`,
+  `a..b`, `--source`, `-s`, `--onto`) are not handled specially and
+  option values are not parsed. Global git options,
+  `bisect`/`clean`/`rm`/`mv`, `am`/`apply`, and `enter` are unguarded.
+  Case-insensitive filesystems are not covered.
 
 ## [0.1.1] - 2026-12-12
 

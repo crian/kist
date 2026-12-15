@@ -169,12 +169,12 @@ Because `reset`, `restore` and `stash` are included, they can also create or ref
 
 - `clone` checks the HEAD tree before checkout and rejects internal paths (`~/.local/share/kist/`, `repo.git`, `backup`, `~/.config/kist/hooks/` and `~/.config/kist/meta/`, and their ancestors such as `.local` or `.config`); tracked files such as `~/.config/kist/bootstrap`, `encrypt`, and `hide` remain clonable. Conflicting files are backed up only after a pre-pass.
 - `alt` skips internal targets with a warning and exit code 0. `decrypt` rejects internal paths in the staged archive; overwritten secrets are backed up with `0600` files.
-- Checkout family (`checkout`, `switch`, `merge`, `rebase`, `reset`, `restore`, `stash`, `revert`, `cherry-pick`): before running, positional arguments that resolve to a commit have their tree checked, and HEAD, all refs, the first `FETCH_HEAD` entry, and the index are checked for internal paths.
+- Checkout family (`checkout`, `switch`, `merge`, `rebase`, `reset`, `restore`, `stash`, `revert`, `cherry-pick`): before running, positional arguments that resolve to a commit have their tree checked, and HEAD, all refs, all `FETCH_HEAD` entries, and the index are checked for internal paths.
 - `pull` takes no arguments (rejected with exit code 2) and runs `fetch` → resolve the current branch's upstream → guard → `merge <upstream>`; without an upstream it exits with a hint instead of merging. It always merges (rebase/`pull.ff` configuration is not replicated); use plain git if you need it.
 - Backup directories are unique and `0700` (`<kind>-<nanos>-<pid>-<attempt>` under `~/.local/share/kist/backup/`); failed `alt` runs remove an empty backup root.
 - kist's own options are parsed strictly: unknown options, missing values, and excess positionals exit with code 2 before paths are resolved or hooks run; `--` ends option parsing.
 
-Known limits: `FETCH_HEAD` checks only the first entry; range/tree-ish forms and source options (`HEAD:sub`, `a..b`, `--source`, `-s`, `--onto`) are not handled specially, and option values are not parsed. Global git options, `bisect`/`clean`/`rm`/`mv`, `am`/`apply`, and `enter` are unguarded. Case-insensitive filesystems are not covered. Non-UTF-8 tree/index paths are rejected.
+Known limits: range/tree-ish forms and source options (`HEAD:sub`, `a..b`, `--source`, `-s`, `--onto`) are not handled specially, and option values are not parsed. Global git options, `bisect`/`clean`/`rm`/`mv`, `am`/`apply`, and `enter` are unguarded. Case-insensitive filesystems are not covered. Non-UTF-8 tree/index paths are rejected.
 
 ## License
 

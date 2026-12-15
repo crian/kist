@@ -522,6 +522,33 @@ fn alt_skips_internal_targets() {
 }
 
 #[test]
+fn two_backups_in_the_same_second_are_kept() {
+    let h = Home::new("alt-two-backups");
+    h.write("mon.conf##default", "from repo\n");
+    h.track(&["mon.conf##default"]);
+    h.write("mon.conf", "FIRST\n");
+    h.ok(&["alt"]);
+    assert_eq!(h.read("mon.conf"), "from repo\n");
+
+    fs::remove_file(h.path("mon.conf")).unwrap();
+    h.write("mon.conf", "SECOND\n");
+    h.ok(&["alt"]);
+    assert_eq!(h.read("mon.conf"), "from repo\n");
+
+    let backups = h.backups();
+    assert_eq!(backups.len(), 2);
+    let mut contents: Vec<String> = backups
+        .iter()
+        .map(|p| fs::read_to_string(p).unwrap())
+        .collect();
+    contents.sort();
+    assert_eq!(
+        contents,
+        vec!["FIRST\n".to_string(), "SECOND\n".to_string()]
+    );
+}
+
+#[test]
 fn clone_rejects_internal_ancestor_paths() {
     let remote = bare_remote("clone-ancestor");
     let src = Home::new("clone-ancestor-src");

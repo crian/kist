@@ -1,13 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::git::{
     assert_no_internal_tree_paths, configure_repo, git_output, git_output_bytes, run_git,
     run_git_quiet,
 };
-use crate::sys::{Paths, is_safe_rel_path, move_file_safe};
+use crate::sys::{Paths, create_backup_dir, is_safe_rel_path, move_file_safe};
 
 pub fn cmd_clone(paths: &Paths, url: &str, branch: Option<&str>) -> u8 {
     if paths.repo_dir.exists() {
@@ -114,11 +113,11 @@ pub fn cmd_clone(paths: &Paths, url: &str, branch: Option<&str>) -> u8 {
             } else {
                 if !moved.is_empty() {
                     eprintln!("kist: checkout failed; restoring backed-up files...");
-                    let restored_all = rollback_backups(&backup_root, &moved);
-                    if !restored_all {
+                    let restored_all = rollback_backups(backup_root.as_deref(), &moved);
+                    if !restored_all && let Some(root) = &backup_root {
                         eprintln!(
                             "kist: some backups could not be restored and remain at {}",
-                            backup_root.display()
+                            root.display()
                         );
                     }
                 }
@@ -134,53 +133,53 @@ pub fn cmd_clone(paths: &Paths, url: &str, branch: Option<&str>) -> u8 {
     }
 }
 
-fn backup_conflicts(paths: &Paths) -> Result<(PathBuf, Vec<(PathBuf, PathBuf)>), String> {
-    let raw_files = git_output_bytes(paths, &["ls-tree", "-r", "-z", "--name-only", "HEAD"])
-        .ok_or_else(|| "could not list HEAD files".to_string())?;
+type BackupMoves = Vec<(PathBuf, PathBuf)>;
 
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let backup_root = paths.data_dir.join("backup").join(ts.to_string());
-    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+fn backup_conflicts(paths: &Paths) -> Result<(Option<PathBuf>, BackupMoves), String> {
+    let raw_files = git_output_bytes(
+        paths,
+        &["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"],
+    )
+    .ok_or_else(|| "could not list HEAD files".to_string())?;
 
+    let mut conflicts: Vec<String> = Vec::new();
     for entry in raw_files.split(|&b| b == 0).filter(|s| !s.is_empty()) {
         let rel = std::str::from_utf8(entry)
             .map_err(|_| "HEAD contains a non-UTF-8 path that cannot be backed up".to_string())?;
         if !is_safe_rel_path(rel) {
-            if !rollback_backups(&backup_root, &moved) {
+            return Err(format!("unsafe path in HEAD: {rel}"));
+        }
+        if paths.home.join(rel).symlink_metadata().is_ok() {
+            conflicts.push(rel.to_string());
+        }
+    }
+
+    if conflicts.is_empty() {
+        return Ok((None, Vec::new()));
+    }
+
+    let backup_root = create_backup_dir(&paths.data_dir.join("backup"), "clone")?;
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for rel in conflicts {
+        let src = paths.home.join(&rel);
+        let dst = backup_root.join(&rel);
+        if let Err(e) = move_file_safe(&src, &dst) {
+            if !rollback_backups(Some(&backup_root), &moved) {
                 eprintln!(
                     "kist: partial rollback; remaining backups kept at {}",
                     backup_root.display()
                 );
             }
-            return Err(format!("unsafe path in HEAD: {rel}"));
+            return Err(e);
         }
-        let src = paths.home.join(rel);
-        if src.symlink_metadata().is_ok() {
-            let dst = backup_root.join(rel);
-            if let Err(e) = move_file_safe(&src, &dst) {
-                let restored = rollback_backups(&backup_root, &moved);
-                if !restored {
-                    eprintln!(
-                        "kist: partial rollback; remaining backups kept at {}",
-                        backup_root.display()
-                    );
-                }
-                return Err(e);
-            }
-            moved.push((src, dst));
-        }
+        moved.push((src, dst));
     }
 
-    if !moved.is_empty() {
-        println!("Backed up conflicting files to {}", backup_root.display());
-    }
-    Ok((backup_root, moved))
+    println!("Backed up conflicting files to {}", backup_root.display());
+    Ok((Some(backup_root), moved))
 }
 
-fn rollback_backups(backup_root: &Path, moved: &[(PathBuf, PathBuf)]) -> bool {
+fn rollback_backups(backup_root: Option<&Path>, moved: &[(PathBuf, PathBuf)]) -> bool {
     let mut all_ok = true;
     for (src, dst) in moved.iter().rev() {
         if let Err(e) = move_file_safe(dst, src) {
@@ -188,8 +187,8 @@ fn rollback_backups(backup_root: &Path, moved: &[(PathBuf, PathBuf)]) -> bool {
             all_ok = false;
         }
     }
-    if all_ok {
-        let _ = fs::remove_dir_all(backup_root);
+    if all_ok && let Some(root) = backup_root {
+        let _ = fs::remove_dir_all(root);
     }
     all_ok
 }

@@ -22,6 +22,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
 - Repository trees and index entries with non-UTF-8 paths are rejected
   by the guards; `alt` skips such entries.
 
+### Fixed
+
+- Create backup directories uniquely (`<kind>-<nanos>-<pid>-<attempt>`)
+  with `0700` on root and directory, so backups in the same second no
+  longer collide.
+- Failed `clone`/`alt` backups clean up their (possibly empty) backup
+  root; non-empty backups are kept.
+
 ## [0.1.1] - 2026-12-12
 
 ### Fixed

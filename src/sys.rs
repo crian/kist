@@ -308,6 +308,28 @@ pub fn create_exclusive_temp_dir(dir: &Path, prefix: &str) -> Result<PathBuf, St
     ))
 }
 
+pub fn create_backup_dir(root: &Path, kind: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700))
+        .map_err(|e| format!("{}: {e}", root.display()))?;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    for attempt in 0..100u32 {
+        let path = root.join(format!("{kind}-{nanos}-{}-{attempt}", process::id()));
+        match DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    Err(format!(
+        "failed to create unique backup directory in {}",
+        root.display()
+    ))
+}
+
 pub fn write_atomic(dest: &Path, data: &[u8], mode: u32) -> Result<(), String> {
     let parent = dest
         .parent()
@@ -397,7 +419,10 @@ pub fn move_file_safe(src: &Path, dst: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_safe_rel_path;
+    use super::{create_backup_dir, is_safe_rel_path};
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn safe_rel_paths() {
@@ -409,5 +434,29 @@ mod tests {
         assert!(!is_safe_rel_path("a/../../b"));
         assert!(!is_safe_rel_path("./foo"));
         assert!(!is_safe_rel_path("foo\0bar"));
+    }
+
+    #[test]
+    fn backup_dirs_are_unique_and_private() {
+        let root = std::env::temp_dir().join(format!("kist-unit-{}-backup", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut seen = BTreeSet::new();
+        for _ in 0..10 {
+            let dir = create_backup_dir(&root, "clone").unwrap();
+            assert!(dir.is_dir());
+            assert_eq!(
+                fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert!(seen.insert(dir), "backup directory reused");
+        }
+        assert_eq!(
+            fs::metadata(&root).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

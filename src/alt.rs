@@ -2,13 +2,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
 
 use crate::git::{git_output_bytes, is_internal_rel_path};
 use crate::sys::{
-    Paths, SysInfo, create_symlink_atomic, git_config_bool, has_symlink_ancestor, is_safe_rel_path,
-    move_file_safe, write_atomic,
+    Paths, SysInfo, create_backup_dir, create_symlink_atomic, git_config_bool,
+    has_symlink_ancestor, is_safe_rel_path, move_file_safe, write_atomic,
 };
 
 type State = BTreeMap<String, Option<u64>>;
@@ -76,11 +75,7 @@ pub fn cmd_alt(paths: &Paths, dry_run: bool) -> u8 {
     let mut current: State = BTreeMap::new();
     let mut had_error = false;
 
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let backup_root = paths.data_dir.join("backup").join(format!("alt-{ts}"));
+    let mut backup_root: Option<PathBuf> = None;
 
     for (target_rel, cand) in &best_by_target {
         let prev = previous.get(target_rel).copied();
@@ -130,13 +125,20 @@ pub fn cmd_alt(paths: &Paths, dry_run: bool) -> u8 {
             continue;
         }
 
-        match execute_plan(paths, target_rel, cand, &plan, &backup_root) {
+        let exec_res = if plan.backup {
+            ensure_backup_root(paths, &mut backup_root)
+                .and_then(|root| execute_plan(paths, target_rel, cand, &plan, &root))
+        } else {
+            execute_plan(paths, target_rel, cand, &plan, Path::new(""))
+        };
+        match exec_res {
             Ok(()) => {
                 current.insert(target_rel.clone(), plan.hash);
             }
             Err(e) => {
                 eprintln!("kist: {e}");
                 had_error = true;
+                cleanup_empty_backup_root(&backup_root);
                 if let Some(hash) = prev {
                     current.insert(target_rel.clone(), hash);
                 }
@@ -181,7 +183,14 @@ pub fn cmd_alt(paths: &Paths, dry_run: bool) -> u8 {
                     };
                     println!("[dry-run] {verb}: {}", dst.display());
                 } else if edited {
-                    let backup_dst = backup_root.join(stale);
+                    let backup_dst = match ensure_backup_root(paths, &mut backup_root) {
+                        Ok(root) => root.join(stale),
+                        Err(e) => {
+                            eprintln!("kist: {e}");
+                            had_error = true;
+                            continue;
+                        }
+                    };
                     match backup_file(&dst, &backup_dst) {
                         Ok(()) => println!(
                             "Backed up stale alternate: {} -> {}",
@@ -191,6 +200,7 @@ pub fn cmd_alt(paths: &Paths, dry_run: bool) -> u8 {
                         Err(e) => {
                             eprintln!("kist: {e}");
                             had_error = true;
+                            cleanup_empty_backup_root(&backup_root);
                         }
                     }
                 } else if let Err(e) = fs::remove_file(&dst) {
@@ -394,6 +404,22 @@ fn plan_candidate(
         action,
         hash: None,
     })
+}
+
+fn ensure_backup_root(paths: &Paths, slot: &mut Option<PathBuf>) -> Result<PathBuf, String> {
+    if let Some(root) = slot {
+        return Ok(root.clone());
+    }
+    let root = create_backup_dir(&paths.data_dir.join("backup"), "alt")?;
+    *slot = Some(root.clone());
+    Ok(root)
+}
+
+// remove_dir only succeeds when the directory is empty, so kept backups survive.
+fn cleanup_empty_backup_root(slot: &Option<PathBuf>) {
+    if let Some(root) = slot {
+        let _ = fs::remove_dir(root);
+    }
 }
 
 fn execute_plan(

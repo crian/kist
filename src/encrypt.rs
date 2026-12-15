@@ -2,15 +2,16 @@ use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use crate::git::is_internal_rel_path;
 use crate::perms;
 use crate::sys::{
-    Paths, create_exclusive_temp_dir, create_exclusive_temp_file, git_config_get,
-    has_symlink_ancestor, is_safe_rel_path, move_file_safe, write_atomic,
+    Paths, create_backup_dir, create_exclusive_temp_dir, create_exclusive_temp_file,
+    git_config_get, has_symlink_ancestor, is_safe_rel_path, move_file_safe, write_atomic,
 };
 
 const EXCLUDE_BEGIN: &str = "# BEGIN KIST AUTO-EXCLUDE";
@@ -598,11 +599,7 @@ fn install_staged_files(paths: &Paths, staging: &Path) -> Result<(), String> {
         }
     }
 
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let backup_root = paths.data_dir.join("backup").join(format!("decrypt-{ts}"));
+    let mut backup_root: Option<PathBuf> = None;
     let mut backed_up: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut newly_created: Vec<PathBuf> = Vec::new();
 
@@ -612,16 +609,36 @@ fn install_staged_files(paths: &Paths, staging: &Path) -> Result<(), String> {
 
         let existed = dst.symlink_metadata().is_ok();
         if existed {
-            let backup_dst = backup_root.join(rel);
+            let backup_dst = if let Some(root) = &backup_root {
+                root.join(rel)
+            } else {
+                let root = match create_backup_dir(&paths.data_dir.join("backup"), "decrypt") {
+                    Ok(root) => root,
+                    Err(e) => {
+                        rollback_decrypt(backup_root.as_deref(), &backed_up, &newly_created);
+                        return Err(format!("failed to back up existing file: {e}"));
+                    }
+                };
+                let path = root.join(rel);
+                backup_root = Some(root);
+                path
+            };
             if let Err(e) = move_file_safe(&dst, &backup_dst) {
-                rollback_decrypt(&backup_root, &backed_up, &newly_created);
+                rollback_decrypt(backup_root.as_deref(), &backed_up, &newly_created);
                 return Err(format!("failed to back up existing file: {e}"));
             }
-            backed_up.push((dst.clone(), backup_dst));
+            backed_up.push((dst.clone(), backup_dst.clone()));
+            if let Err(e) = fs::set_permissions(&backup_dst, fs::Permissions::from_mode(0o600)) {
+                rollback_decrypt(backup_root.as_deref(), &backed_up, &newly_created);
+                return Err(format!(
+                    "failed to secure backup {}: {e}",
+                    backup_dst.display()
+                ));
+            }
         }
 
         if let Err(e) = move_file_safe(&src, &dst) {
-            rollback_decrypt(&backup_root, &backed_up, &newly_created);
+            rollback_decrypt(backup_root.as_deref(), &backed_up, &newly_created);
             return Err(format!("failed to install decrypted file: {e}"));
         }
 
@@ -630,14 +647,14 @@ fn install_staged_files(paths: &Paths, staging: &Path) -> Result<(), String> {
         }
     }
 
-    if !backed_up.is_empty() {
-        println!("Backed up overwritten secrets to {}", backup_root.display());
+    if let Some(root) = &backup_root {
+        println!("Backed up overwritten secrets to {}", root.display());
     }
     Ok(())
 }
 
 fn rollback_decrypt(
-    backup_root: &Path,
+    backup_root: Option<&Path>,
     backed_up: &[(PathBuf, PathBuf)],
     newly_created: &[PathBuf],
 ) {
@@ -652,11 +669,13 @@ fn rollback_decrypt(
         }
     }
     if all_ok {
-        let _ = fs::remove_dir_all(backup_root);
-    } else {
+        if let Some(root) = backup_root {
+            let _ = fs::remove_dir_all(root);
+        }
+    } else if let Some(root) = backup_root {
         eprintln!(
             "kist: some backups could not be restored and remain at {}",
-            backup_root.display()
+            root.display()
         );
     }
 }
@@ -912,6 +931,7 @@ mod tests {
     use super::{glob_match, install_staged_files};
     use crate::sys::Paths;
     use std::fs;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -927,6 +947,7 @@ mod tests {
         assert!(glob_match("a?c", "abc"));
         assert!(!glob_match("a?c", "a/c"));
     }
+
     fn test_paths(root: &Path, home: PathBuf, data: PathBuf) -> Paths {
         Paths {
             home,
@@ -937,6 +958,50 @@ mod tests {
             alts_state_file: data.join("repo.git").join("kist-alts"),
             meta_state_file: data.join("repo.git").join("kist-meta-state"),
         }
+    }
+
+    #[test]
+    fn decrypt_backups_are_private() {
+        let root = std::env::temp_dir().join(format!("kist-unit-{}-decrypt", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let data = root.join("data");
+        fs::create_dir_all(&home).unwrap();
+        let paths = test_paths(&root, home.clone(), data.clone());
+
+        let staging = root.join("staging");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join(".netrc"), "new-secret\n").unwrap();
+        let dst = home.join(".netrc");
+        fs::write(&dst, "old-secret\n").unwrap();
+        fs::set_permissions(&dst, fs::Permissions::from_mode(0o644)).unwrap();
+
+        install_staged_files(&paths, &staging).unwrap();
+
+        let backup_dirs: Vec<PathBuf> = fs::read_dir(data.join("backup"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("decrypt-"))
+            })
+            .collect();
+        assert_eq!(backup_dirs.len(), 1);
+        let backup_dir = &backup_dirs[0];
+        assert_eq!(
+            fs::metadata(backup_dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let backup_file = backup_dir.join(".netrc");
+        assert_eq!(
+            fs::metadata(&backup_file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read_to_string(&backup_file).unwrap(), "old-secret\n");
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "new-secret\n");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

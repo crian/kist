@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::git::{configure_repo, git_output, git_output_bytes, run_git, run_git_quiet};
+use crate::git::{
+    assert_no_internal_tree_paths, configure_repo, git_output, git_output_bytes, run_git,
+    run_git_quiet,
+};
 use crate::sys::{Paths, is_safe_rel_path, move_file_safe};
 
 pub fn cmd_clone(paths: &Paths, url: &str, branch: Option<&str>) -> u8 {
@@ -77,6 +80,12 @@ pub fn cmd_clone(paths: &Paths, url: &str, branch: Option<&str>) -> u8 {
                 "git branch --set-upstream-to",
             );
         }
+    }
+
+    if let Err(e) = assert_no_internal_tree_paths(paths, "HEAD") {
+        eprintln!("kist: {e}");
+        let _ = fs::remove_dir_all(&paths.repo_dir);
+        return 1;
     }
 
     let checkout = Command::new("git")

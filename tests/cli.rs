@@ -29,8 +29,12 @@ impl Home {
     }
 
     fn kist(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_kist"))
-            .args(args)
+        self.kist_with_env(args, &[])
+    }
+
+    fn base_command(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_kist"));
+        cmd.args(args)
             .current_dir(&self.dir)
             .env("HOME", &self.dir)
             .env("USER", "tester")
@@ -43,9 +47,22 @@ impl Home {
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
             .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
-            .output()
-            .expect("failed to run kist")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
+        cmd
+    }
+
+    fn kist_with_env(&self, args: &[&str], extra_env: &[(&str, &str)]) -> Output {
+        let mut cmd = self.base_command(args);
+        for (key, value) in extra_env {
+            cmd.env(key, value);
+        }
+        cmd.output().expect("failed to run kist")
+    }
+
+    fn kist_in(&self, cwd_rel: &str, args: &[&str]) -> Output {
+        let mut cmd = self.base_command(args);
+        cmd.current_dir(self.path(cwd_rel));
+        cmd.output().expect("failed to run kist")
     }
 
     fn ok(&self, args: &[&str]) -> String {
@@ -381,5 +398,258 @@ fn clone_sets_up_remote_tracking() {
         "{status}"
     );
 
+    let _ = fs::remove_dir_all(&remote);
+}
+fn git_command(dir: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
+    cmd
+}
+
+fn git_in(dir: &Path, args: &[&str]) {
+    let out = git_command(dir, args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn git_stdout(dir: &Path, args: &[&str]) -> String {
+    let out = git_command(dir, args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn bare_remote(name: &str) -> PathBuf {
+    let remote = std::env::temp_dir().join(format!("kist-test-{}-{name}.git", std::process::id()));
+    let _ = fs::remove_dir_all(&remote);
+    git_in(
+        &std::env::temp_dir(),
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            remote.to_str().unwrap(),
+        ],
+    );
+    remote
+}
+
+fn remote_with_bashrc(name: &str) -> PathBuf {
+    let remote = bare_remote(name);
+    let src = Home::new(&format!("{name}-src"));
+    src.write(".bashrc", "bash\n");
+    src.track(&[".bashrc"]);
+    src.ok(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    src.ok(&["push", "-q", "-u", "origin", "HEAD:main"]);
+    remote
+}
+
+fn push_evil_commit(remote: &Path, name: &str, rel: &str) {
+    let evil = Home::new(name);
+    git_in(&evil.dir, &["clone", "-q", remote.to_str().unwrap(), "."]);
+    evil.write(rel, "evil\n");
+    git_in(&evil.dir, &["add", rel]);
+    git_in(&evil.dir, &["commit", "-q", "-m", "evil"]);
+    git_in(&evil.dir, &["push", "-q", "origin", "HEAD:main"]);
+}
+
+#[test]
+fn clone_rejects_internal_repo_paths() {
+    let remote = bare_remote("clone-internal");
+    let src = Home::new("clone-internal-src");
+    src.write(".local/share/kist/repo.git/pwn", "evil\n");
+    src.write(".local/share/kist/backup/x", "evil\n");
+    git_in(&src.dir, &["init", "-q", "-b", "main"]);
+    git_in(
+        &src.dir,
+        &[
+            "add",
+            ".local/share/kist/repo.git/pwn",
+            ".local/share/kist/backup/x",
+        ],
+    );
+    git_in(&src.dir, &["commit", "-q", "-m", "internal"]);
+    git_in(
+        &src.dir,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git_in(&src.dir, &["push", "-q", "origin", "HEAD:main"]);
+
+    let dst = Home::new("clone-internal-dst");
+    let out = dst.kist(&["clone", remote.to_str().unwrap()]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("internal path"), "{stderr}");
+    assert!(!dst.path(".local/share/kist/repo.git/pwn").exists());
+    assert!(!dst.path(".local/share/kist/backup/x").exists());
+    assert!(!dst.data_dir().join("repo.git").exists());
+    let _ = fs::remove_dir_all(&remote);
+}
+
+#[test]
+fn alt_skips_internal_targets() {
+    let h = Home::new("alt-internal");
+    h.ok(&["init"]);
+    h.write(".local/share/kist/repo.git/pwn##default", "from repo\n");
+    h.ok(&["add", "-f", ".local/share/kist/repo.git/pwn##default"]);
+    h.ok(&["commit", "-q", "-m", "internal"]);
+
+    let out = h.kist(&["alt"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("internal"), "{stderr}");
+    assert!(!h.path(".local/share/kist/repo.git/pwn").exists());
+}
+
+#[test]
+fn clone_rejects_internal_ancestor_paths() {
+    let remote = bare_remote("clone-ancestor");
+    let src = Home::new("clone-ancestor-src");
+    src.write(".config", "evil\n");
+    src.write(".local/share", "evil\n");
+    git_in(&src.dir, &["init", "-q", "-b", "main"]);
+    git_in(&src.dir, &["add", ".config", ".local/share"]);
+    git_in(&src.dir, &["commit", "-q", "-m", "ancestor"]);
+    git_in(
+        &src.dir,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git_in(&src.dir, &["push", "-q", "origin", "HEAD:main"]);
+
+    let dst = Home::new("clone-ancestor-dst");
+    let out = dst.kist(&["clone", remote.to_str().unwrap()]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("internal path"), "{stderr}");
+    assert!(!dst.path(".config").exists());
+    assert!(!dst.data_dir().join("repo.git").exists());
+    let _ = fs::remove_dir_all(&remote);
+}
+
+#[test]
+fn clone_rejects_non_utf8_paths() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let remote = bare_remote("clone-non-utf8");
+    let src = Home::new("clone-non-utf8-src");
+    let evil = Path::new(&src.dir).join(OsStr::from_bytes(b".local/share/kist/repo.git/evil\xff"));
+    fs::create_dir_all(evil.parent().unwrap()).unwrap();
+    fs::write(&evil, "evil\n").unwrap();
+    git_in(&src.dir, &["init", "-q", "-b", "main"]);
+    git_in(&src.dir, &["add", "-A"]);
+    git_in(&src.dir, &["commit", "-q", "-m", "non-utf8"]);
+    git_in(
+        &src.dir,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git_in(&src.dir, &["push", "-q", "origin", "HEAD:main"]);
+
+    let dst = Home::new("clone-non-utf8-dst");
+    let out = dst.kist(&["clone", remote.to_str().unwrap()]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("non-UTF-8"), "{stderr}");
+    assert!(!dst.data_dir().join("repo.git").exists());
+    let _ = fs::remove_dir_all(&remote);
+}
+
+#[test]
+fn guards_are_cwd_independent() {
+    let remote = bare_remote("cwd-clone");
+    let src = Home::new("cwd-clone-src");
+    src.write(".local/share/kist/repo.git/pwn", "evil\n");
+    src.write(".bashrc", "bash\n");
+    git_in(&src.dir, &["init", "-q", "-b", "main"]);
+    git_in(
+        &src.dir,
+        &["add", ".local/share/kist/repo.git/pwn", ".bashrc"],
+    );
+    git_in(&src.dir, &["commit", "-q", "-m", "internal"]);
+    git_in(
+        &src.dir,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git_in(&src.dir, &["push", "-q", "origin", "HEAD:main"]);
+
+    let dst = Home::new("cwd-clone-dst");
+    fs::create_dir_all(dst.path("sub")).unwrap();
+    let out = dst.kist_in("sub", &["clone", remote.to_str().unwrap()]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("internal path"), "{stderr}");
+    assert!(!dst.data_dir().join("repo.git").exists());
+    assert!(!dst.path(".bashrc").exists());
+
+    let remote2 = remote_with_bashrc("cwd-merge");
+    let dst2 = Home::new("cwd-merge-dst");
+    dst2.ok(&["clone", remote2.to_str().unwrap()]);
+    let before = dst2.ok(&["rev-parse", "HEAD"]).trim().to_string();
+    push_evil_commit(&remote2, "cwd-merge-evil", ".local/share/kist/repo.git/pwn");
+    dst2.ok(&["fetch"]);
+    fs::create_dir_all(dst2.path("sub")).unwrap();
+    let out = dst2.kist_in("sub", &["merge", "--ff-only", "origin/main"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("internal path"), "{stderr}");
+    assert!(!dst2.data_dir().join("repo.git/pwn").exists());
+    assert_eq!(dst2.ok(&["rev-parse", "HEAD"]).trim(), before);
+
+    let _ = fs::remove_dir_all(&remote);
+    let _ = fs::remove_dir_all(&remote2);
+}
+
+#[test]
+fn checkout_rejects_dangling_commit_with_internal_paths() {
+    let remote = remote_with_bashrc("dangling-sha");
+    let dst = Home::new("dangling-sha-dst");
+    dst.ok(&["clone", remote.to_str().unwrap()]);
+    let before = dst.ok(&["rev-parse", "HEAD"]).trim().to_string();
+    push_evil_commit(&remote, "dangling-sha-evil", ".config/kist/hooks/pre_alt");
+    let evil_sha = git_stdout(&remote, &["rev-parse", "refs/heads/main"]);
+
+    dst.ok(&["fetch"]);
+    let repo = dst.data_dir().join("repo.git");
+    let repo_arg = format!("--git-dir={}", repo.display());
+    let wt_arg = format!("--work-tree={}", dst.dir.display());
+    git_in(
+        &dst.dir,
+        &[
+            &repo_arg,
+            &wt_arg,
+            "update-ref",
+            "-d",
+            "refs/remotes/origin/main",
+        ],
+    );
+    git_in(&remote, &["update-ref", "-d", "refs/heads/main"]);
+    let _ = fs::remove_file(repo.join("FETCH_HEAD"));
+
+    let out = dst.kist(&["checkout", &evil_sha]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("internal path"), "{stderr}");
+    assert!(!dst.path(".config/kist/hooks/pre_alt").exists());
+    assert_eq!(dst.ok(&["rev-parse", "HEAD"]).trim(), before);
     let _ = fs::remove_dir_all(&remote);
 }

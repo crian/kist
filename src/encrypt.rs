@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::git::is_internal_rel_path;
 use crate::perms;
 use crate::sys::{
     Paths, create_exclusive_temp_dir, create_exclusive_temp_file, git_config_get,
@@ -573,6 +574,11 @@ fn install_staged_files(paths: &Paths, staging: &Path) -> Result<(), String> {
     collect_staged_files(staging, staging, &mut rels)?;
 
     for rel in &rels {
+        if is_internal_rel_path(paths, rel) {
+            return Err(format!(
+                "refusing to decrypt into internal directory: {rel}"
+            ));
+        }
         if has_symlink_ancestor(&paths.home, rel)? {
             return Err(format!(
                 "refusing to decrypt through symlink ancestor: {rel}"
@@ -903,7 +909,10 @@ fn match_char_class(cls: &[char], ch: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::glob_match;
+    use super::{glob_match, install_staged_files};
+    use crate::sys::Paths;
+    use std::fs;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn glob_wildcards_and_classes() {
@@ -917,5 +926,41 @@ mod tests {
         assert!(glob_match("key[^0-9]", "keya"));
         assert!(glob_match("a?c", "abc"));
         assert!(!glob_match("a?c", "a/c"));
+    }
+    fn test_paths(root: &Path, home: PathBuf, data: PathBuf) -> Paths {
+        Paths {
+            home,
+            data_dir: data.clone(),
+            config_dir: root.join("config"),
+            repo_dir: data.join("repo.git"),
+            archive_file: data.join("archive"),
+            alts_state_file: data.join("repo.git").join("kist-alts"),
+            meta_state_file: data.join("repo.git").join("kist-meta-state"),
+        }
+    }
+
+    #[test]
+    fn decrypt_refuses_internal_paths() {
+        let root =
+            std::env::temp_dir().join(format!("kist-unit-{}-decrypt-internal", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let data = home.join(".local/share/kist");
+        fs::create_dir_all(data.join("repo.git")).unwrap();
+        let repo_config = data.join("repo.git/config");
+        fs::write(&repo_config, "original\n").unwrap();
+        let mut paths = test_paths(&root, home.clone(), data.clone());
+        paths.config_dir = home.join(".config/kist");
+
+        let staging = root.join("staging");
+        fs::create_dir_all(staging.join(".local/share/kist/repo.git")).unwrap();
+        fs::write(staging.join(".local/share/kist/repo.git/config"), "evil\n").unwrap();
+        fs::write(staging.join(".netrc"), "secret\n").unwrap();
+
+        let err = install_staged_files(&paths, &staging).unwrap_err();
+        assert!(err.contains("internal"), "{err}");
+        assert_eq!(fs::read_to_string(&repo_config).unwrap(), "original\n");
+        assert!(!home.join(".netrc").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }

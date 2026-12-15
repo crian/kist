@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::git::git_output_bytes;
+use crate::git::{git_output_bytes, is_internal_rel_path};
 use crate::sys::{
     Paths, SysInfo, create_symlink_atomic, git_config_bool, has_symlink_ancestor, is_safe_rel_path,
     move_file_safe, write_atomic,
@@ -29,7 +29,7 @@ pub fn auto_alt(paths: &Paths) -> u8 {
 }
 
 pub fn cmd_alt(paths: &Paths, dry_run: bool) -> u8 {
-    let Some(tracked_bytes) = git_output_bytes(paths, &["ls-files", "-z"]) else {
+    let Some(tracked_bytes) = git_output_bytes(paths, &["ls-files", "-z", "--full-name"]) else {
         eprintln!("kist: unable to list tracked files");
         return 1;
     };
@@ -47,6 +47,10 @@ pub fn cmd_alt(paths: &Paths, dry_run: bool) -> u8 {
         };
         if !is_safe_rel_path(base) || !is_safe_rel_path(rel) {
             eprintln!("kist: skipping unsafe alternate path: {rel}");
+            continue;
+        }
+        if is_internal_rel_path(paths, base) {
+            eprintln!("kist: skipping alternate inside internal directory: {rel}");
             continue;
         }
 
@@ -143,6 +147,10 @@ pub fn cmd_alt(paths: &Paths, dry_run: bool) -> u8 {
     for (stale, hash) in previous.iter().filter(|(k, _)| !current.contains_key(*k)) {
         if !is_safe_rel_path(stale) {
             eprintln!("kist: ignoring unsafe path in alternates state: {stale}");
+            continue;
+        }
+        if is_internal_rel_path(paths, stale) {
+            eprintln!("kist: skipping alternate inside internal directory: {stale}");
             continue;
         }
         match has_symlink_ancestor(&paths.home, stale) {

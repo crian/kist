@@ -98,6 +98,98 @@ fn strip_home_prefix(home: &Path, target: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+pub fn is_internal_rel_path(paths: &Paths, rel: &str) -> bool {
+    if paths.data_dir == paths.home {
+        return true;
+    }
+    if rel.is_empty() {
+        return false;
+    }
+    let rel_path = Path::new(rel);
+    let backup_dir = paths.data_dir.join("backup");
+    for dir in [
+        paths.data_dir.as_path(),
+        paths.repo_dir.as_path(),
+        backup_dir.as_path(),
+        paths.config_dir.as_path(),
+    ] {
+        if let Some(prefix) = strip_home_prefix(&paths.home, dir) {
+            if prefix.as_os_str().is_empty() {
+                return true;
+            }
+            if rel_path.starts_with(&prefix) || prefix.starts_with(rel_path) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn check_rel_entries(paths: &Paths, raw: &[u8], source: &str) -> Result<(), String> {
+    for entry in raw.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+        let rel = std::str::from_utf8(entry).map_err(|_| {
+            format!(
+                "non-UTF-8 path in {source} cannot be checked: {}",
+                String::from_utf8_lossy(entry)
+            )
+        })?;
+        if is_internal_rel_path(paths, rel) {
+            return Err(format!(
+                "refusing to check out internal path from repository: {rel}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn assert_no_internal_tree_paths(paths: &Paths, rev: &str) -> Result<(), String> {
+    // --full-tree keeps the listing repo-root-relative regardless of cwd.
+    let raw = git_output_bytes(
+        paths,
+        &["ls-tree", "-r", "-z", "--name-only", "--full-tree", rev],
+    )
+    .ok_or_else(|| format!("could not list tree {rev}"))?;
+    check_rel_entries(paths, &raw, "repository tree")
+}
+
+pub fn resolve_commitish(paths: &Paths, arg: &str) -> Option<String> {
+    let spec = format!("{arg}^{{commit}}");
+    git_output(paths, &["rev-parse", "--verify", "--quiet", &spec])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn guard_local_trees(paths: &Paths) -> Result<(), String> {
+    if let Some(sha) = resolve_commitish(paths, "HEAD") {
+        assert_no_internal_tree_paths(paths, &sha)?;
+    }
+    let refs = git_output(paths, &["for-each-ref", "--format=%(objectname)"])
+        .ok_or_else(|| "could not list refs".to_string())?;
+    for sha in refs.lines().filter(|l| !l.trim().is_empty()) {
+        assert_no_internal_tree_paths(paths, sha.trim())?;
+    }
+    let fetch_head = paths.repo_dir.join("FETCH_HEAD");
+    match fs::read(&fetch_head) {
+        Ok(bytes) if bytes.iter().any(|b| !b.is_ascii_whitespace()) => {
+            let text = std::str::from_utf8(&bytes)
+                .map_err(|_| "non-UTF-8 content in FETCH_HEAD".to_string())?;
+            let first = text
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .and_then(|l| l.split_whitespace().next());
+            if let Some(sha) = first {
+                assert_no_internal_tree_paths(paths, sha)?;
+            }
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("failed to read {}: {e}", fetch_head.display())),
+    }
+    let index = git_output_bytes(paths, &["ls-files", "-z", "--full-name"])
+        .ok_or_else(|| "could not list index files".to_string())?;
+    check_rel_entries(paths, &index, "repository index")
+}
+
 // Keep the repository and backup directories out of `git add -A`.
 fn ensure_internal_excludes(paths: &Paths) -> Result<(), String> {
     let backup_dir = paths.data_dir.join("backup");
@@ -265,5 +357,54 @@ pub fn cmd_enter(paths: &Paths, cmd_args: &[String]) -> u8 {
             eprintln!("kist: failed to launch shell: {e}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_internal_rel_path;
+    use crate::sys::Paths;
+    use std::fs;
+
+    #[test]
+    fn internal_rel_paths_are_detected() {
+        let root = std::env::temp_dir().join(format!("kist-unit-{}-internal", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let home = root.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let data = home.join(".local/share/kist");
+        let paths = Paths {
+            home: home.clone(),
+            data_dir: data.clone(),
+            config_dir: home.join(".config/kist"),
+            repo_dir: data.join("repo.git"),
+            archive_file: data.join("archive"),
+            alts_state_file: data.join("repo.git").join("kist-alts"),
+            meta_state_file: data.join("repo.git").join("kist-meta-state"),
+        };
+        for rel in [
+            ".local/share/kist/repo.git/config",
+            ".local/share/kist/repo.git",
+            ".local/share/kist/backup/x",
+            ".local/share/kist/archive",
+            ".config/kist/hooks/pre_alt",
+            ".local",
+            ".local/share",
+            ".config",
+        ] {
+            assert!(is_internal_rel_path(&paths, rel), "{rel}");
+        }
+        for rel in [
+            ".bashrc",
+            ".local/share/other",
+            ".config/app/foo",
+            ".localx",
+        ] {
+            assert!(!is_internal_rel_path(&paths, rel), "{rel}");
+        }
+        let mut home_data = paths.clone();
+        home_data.data_dir = home_data.home.clone();
+        assert!(is_internal_rel_path(&home_data, ".bashrc"));
+        let _ = fs::remove_dir_all(&root);
     }
 }

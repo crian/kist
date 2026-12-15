@@ -93,23 +93,33 @@ fn main() -> ExitCode {
         "doctor" => doctor::cmd_doctor(&paths),
         "introspect" => handle_introspect(args.get(1).map(String::as_str)),
         _ => {
-            let mut res = git::run_git(&paths, &args);
-            if res == 0
-                && matches!(
-                    cmd,
-                    "pull"
-                        | "checkout"
-                        | "switch"
-                        | "merge"
-                        | "rebase"
-                        | "reset"
-                        | "restore"
-                        | "stash"
-                        | "revert"
-                        | "cherry-pick"
-                        | "am"
-                )
-            {
+            let is_checkout_family = matches!(
+                cmd,
+                "checkout"
+                    | "switch"
+                    | "merge"
+                    | "rebase"
+                    | "reset"
+                    | "restore"
+                    | "stash"
+                    | "revert"
+                    | "cherry-pick"
+            );
+            let mut res;
+            if is_checkout_family {
+                match guard_checkout_args(&paths, cmd, &args[1..])
+                    .and_then(|()| git::guard_local_trees(&paths))
+                {
+                    Ok(()) => res = git::run_git(&paths, &args),
+                    Err(e) => {
+                        eprintln!("kist: {e}");
+                        res = 1;
+                    }
+                }
+            } else {
+                res = git::run_git(&paths, &args);
+            }
+            if res == 0 && (is_checkout_family || matches!(cmd, "pull" | "am")) {
                 for step in [
                     meta::apply_hide(&paths),
                     meta::restore_meta(&paths),
@@ -133,6 +143,27 @@ fn main() -> ExitCode {
     }
 
     ExitCode::from(exit_code)
+}
+
+fn guard_checkout_args(paths: &Paths, _cmd: &str, sub_args: &[String]) -> Result<(), String> {
+    let mut options_done = false;
+    for arg in sub_args {
+        if !options_done && arg == "--" {
+            options_done = true;
+            continue;
+        }
+        if !options_done && arg.starts_with('-') && arg != "-" {
+            continue;
+        }
+        if let Some(sha) = git::resolve_commitish(paths, arg) {
+            git::assert_no_internal_tree_paths(paths, &sha)?;
+        } else if git::is_internal_rel_path(paths, arg) {
+            return Err(format!(
+                "refusing to check out internal path from repository: {arg}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn handle_clone(paths: &Paths, args: &[String]) -> u8 {

@@ -2,6 +2,26 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- `clone` rejects HEAD trees containing internal paths (data dir,
+  `repo.git`, `backup`, config dir, or their ancestors) before checkout
+  and removes the cloned repository.
+- `alt` skips internal targets with a warning and keeps exit code 0
+  (candidates and stale entries).
+- `decrypt` rejects staged files inside internal directories;
+  overwritten secrets are backed up lazily with `0600` files and rolled
+  back on failure.
+- Checkout-family passthrough (`checkout`, `switch`, `merge`, `rebase`,
+  `reset`, `restore`, `stash`, `revert`, `cherry-pick`) checks
+  positional commit trees and paths plus HEAD, all refs, the first
+  `FETCH_HEAD` entry, and the index before running git, independent of
+  the current directory.
+- Repository trees and index entries with non-UTF-8 paths are rejected
+  by the guards; `alt` skips such entries.
+
 ## [0.1.1] - 2026-12-12
 
 ### Fixed

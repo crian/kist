@@ -5,7 +5,7 @@ _kist_completions() {
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
 
-    commands="init clone alt encrypt decrypt perms meta hide bootstrap list enter doctor introspect help version status add commit diff push pull fetch log checkout switch merge rebase reset restore stash revert cherry-pick am config rm"
+    commands="init clone alt encrypt decrypt perms meta hide bootstrap list enter doctor introspect help version status add commit diff push pull fetch log checkout switch merge rebase reset restore stash revert cherry-pick am config rm --help --version -h -V"
 
     if [[ ${COMP_CWORD} -eq 1 ]]; then
         COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )
@@ -35,9 +35,6 @@ _kist_completions() {
             if [[ ${COMP_CWORD} -eq 2 ]]; then
                 COMPREPLY=( $(compgen -W "local.class kist.hooks kist.auto-alt kist.auto-perms kist.cipher kist.age-recipient kist.age-identity kist.gpg-recipient" -- "${cur}") )
             fi
-            ;;
-        help)
-            COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )
             ;;
         add|diff|checkout|restore|rm|reset|stash)
             COMPREPLY=( $(compgen -f -- "${cur}") )

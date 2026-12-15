@@ -67,7 +67,7 @@ kist push -u origin main
 kist clone git@github.com:user/dotfiles.git
 ```
 
-If `kist clone` finds files that would be overwritten, they are moved to `~/.local/share/kist/backup/<timestamp>/` before checkout.
+If `kist clone` finds files that would be overwritten, they are moved to a unique `0700` directory under `~/.local/share/kist/backup/` (`clone-…`) before checkout.
 
 ## Alternates & Templates
 
@@ -79,7 +79,7 @@ Append `##` followed by comma-separated conditions to any tracked filename:
 ~/.config/git/config##template
 ```
 
-Supported conditions: `os.<name>`, `distro.<id>` (also falls back to `/etc/os-release` `ID_LIKE` with lower priority), `hostname.<host>`, `user.<name>`, `class.<name>`, `default`, `template`.
+Supported conditions: `os.<name>`, `distro.<id>` (also falls back to `/etc/os-release` `ID_LIKE` with lower priority), `hostname.<host>`, `user.<name>`, `class.<name>`, `default`, `template` (alias `t`).
 
 Set machine classes via Git config:
 
@@ -103,7 +103,7 @@ List paths or glob patterns (`*`, `**`, `?`, `[...]`, `!` excludes) relative to 
 
 Run `kist encrypt`, then commit `~/.local/share/kist/archive`. Restore on another machine with `kist decrypt` (or inspect with `kist decrypt -l`).
 
-> **Security Note:** For public repositories, configure `kist.age-recipient` (public-key encryption) instead of passphrase mode (`age -p`), which can be brute-forced offline. Note that each `kist encrypt` produces a fresh ciphertext blob even if the underlying files did not change. During `kist decrypt`, the decrypted archive is temporarily written with `0600` permissions to `$XDG_RUNTIME_DIR` (RAM tmpfs on most Linux desktops, falling back to `KIST_DATA_DIR`) so its entries can be verified before extraction.
+> **Security Note:** For public repositories, configure `kist.age-recipient` (public-key encryption) instead of passphrase mode (`age -p`), which can be brute-forced offline. Note that each `kist encrypt` produces a fresh ciphertext blob even if the underlying files did not change. During `kist decrypt`, the decrypted archive is temporarily written with `0600` permissions to `$XDG_RUNTIME_DIR` (RAM tmpfs on most Linux desktops, falling back to `KIST_DATA_DIR`) so its entries can be verified before extraction. Overwritten files are backed up to a unique `0700` directory under `~/.local/share/kist/backup/` (`decrypt-…`), with each backup file set to `0600`.
 
 ## Keeping `$HOME` Clean (`hide` & `meta`)
 
@@ -161,9 +161,20 @@ After `kist clone`, and after a successful `pull`, `checkout`, `switch`, `merge`
 3. alternates (`alt`, unless `kist.auto-alt` is `false`),
 4. permissions (unless `kist.auto-perms` is `false`).
 
-Because `reset`, `restore` and `stash` are included, they can also create or refresh links and rendered templates. `alt` only prints something when it changes a file, and `kist alt -n` lists exactly what a real run would do.
+Because `reset`, `restore` and `stash` are included, they can also create or refresh links and rendered templates. `alt` only prints something when it changes a file, and `kist alt -n` previews the planned actions without writing anything.
 
-`alt` never silently destroys a file it did not create. A file that already sits at a target, a regular file where kist left a link, or a rendered template you edited by hand is moved to `~/.local/share/kist/backup/alt-<timestamp>/` first.
+`alt` never silently destroys a file it did not create. A file that already sits at a target, a regular file where kist left a link, or a rendered template you edited by hand is moved first to a unique `0700` directory under `~/.local/share/kist/backup/` (`alt-…`).
+
+## Security
+
+- `clone` checks the HEAD tree before checkout and rejects internal paths (`~/.local/share/kist/`, `repo.git`, `backup`, `~/.config/kist/`, and their ancestors such as `.local` or `.config`); conflicting files are backed up only after a pre-pass.
+- `alt` skips internal targets with a warning and exit code 0. `decrypt` rejects internal paths in the staged archive; overwritten secrets are backed up with `0600` files.
+- Checkout family (`checkout`, `switch`, `merge`, `rebase`, `reset`, `restore`, `stash`, `revert`, `cherry-pick`): before running, positional arguments that resolve to a commit have their tree checked, other positionals are checked as paths, and HEAD, all refs, the first `FETCH_HEAD` entry, and the index are checked for internal paths.
+- `pull` takes no arguments (rejected with exit code 2) and runs `fetch` → guard → `merge FETCH_HEAD`. Rebase/`pull.ff` configuration is not replicated; use plain git if you need it.
+- Backup directories are unique and `0700` (`<kind>-<nanos>-<pid>-<attempt>` under `~/.local/share/kist/backup/`); failed `alt` runs remove an empty backup root.
+- kist's own options are parsed strictly: unknown options, missing values, and excess positionals exit with code 2 before paths are resolved or hooks run; `--` ends option parsing.
+
+Known limits: `FETCH_HEAD` checks only the first entry; range/tree-ish forms and source options (`HEAD:sub`, `a..b`, `--source`, `-s`, `--onto`) are not handled specially, and option values are not parsed. Global git options, `bisect`/`clean`/`rm`/`mv`, `am`/`apply`, and `enter` are unguarded. Case-insensitive filesystems are not covered. Non-UTF-8 tree/index paths are rejected.
 
 ## License
 

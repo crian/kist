@@ -76,9 +76,6 @@ _kist() {
         introspect)
           _values 'category' commands configs
           ;;
-        help)
-          _describe -t commands 'kist command' commands
-          ;;
         enter)
           _command_names -e
           ;;

@@ -38,6 +38,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Vers
   longer collide.
 - Failed `clone`/`alt` backups clean up their (possibly empty) backup
   root; non-empty backups are kept.
+- Fix shell completions: `help` no longer suggests subcommands, and
+  bash/fish complete `--help`/`--version`.
+
+### Notes
+
+- Known limits: only the first `FETCH_HEAD` entry is checked;
+  range/tree-ish forms and source options (`HEAD:sub`, `a..b`,
+  `--source`, `-s`, `--onto`) are not handled specially and option
+  values are not parsed. Global git options, `bisect`/`clean`/`rm`/`mv`,
+  `am`/`apply`, and `enter` are unguarded. Case-insensitive filesystems
+  are not covered.
 
 ## [0.1.1] - 2026-12-12
 
